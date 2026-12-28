@@ -151,6 +151,12 @@
     <string name="backup_import_success">メモ%1$d件を読み込みました。</string>
     <string name="backup_import_failed">バックアップの読み込みに失敗しました：%1$s</string>
     <string name="backup_import_empty">バックアップファイルにメモがありません。</string>
+    <string name="backup_export_empty_title">空のバックアップは保存されませんでした</string>
+    <string name="backup_export_empty_message">金庫からメモ・写真・グループを読み込めなかったため、空のバックアップファイルは作成しませんでした。ロックを解除してもう一度お試しいただくか、金庫にメモがあるか確認してください。</string>
+    <string name="backup_export_expired_title">バックアップパスワードがないため保存されませんでした</string>
+    <string name="backup_export_expired_message">バックアップパスワードの入力が失われたため、ファイルは作成しませんでした。ロックを解除してもう一度お試しください。</string>
+    <string name="backup_share_locked_title">アプリがロックされたためバックアップの共有を中止しました</string>
+    <string name="backup_share_locked_message">共有用の一時バックアップファイルは安全のため削除しました。ロックを解除してもう一度お試しください。</string>
     <string name="update_checking_title">アップデートを確認中...</string>
     <string name="update_checking_message">GitHubから最新バージョン情報を取得しています。</string>
     <string name="update_up_to_date_title">最新バージョンです</string>

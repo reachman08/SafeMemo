@@ -1,13 +1,13 @@
-# 비밀메모 (SecretMemo) v1.5.3
+# 비밀메모 (SecretMemo) v1.5.4
 
 광고·분석·추적 없이 이 휴대폰 안에서만 AES-256-GCM으로 암호화해 저장하는 오프라인 비밀 메모장입니다.
 텍스트 메모 + 사진 첨부 + 사진 설명(캡션)을 지원하고, 메모마다 개별 비밀번호를 걸거나
 4자리 PIN 키패드·지문/얼굴 인식으로 잠금을 풉니다.
 
 - 앱 이름: **비밀메모** (한국어) · **SecretMemo** (English) · **秘密メモ** (日本語)
-- 패키지: `com.jihoon.safememo` · 버전: `1.5.3` (versionCode 16) · minSdk 33 · targetSdk 35
-- 다운로드: [`releases/SecretMemo-v1.5.3.apk`](releases/SecretMemo-v1.5.3.apk) (`72,865,209` bytes · SHA-256 `16e793b1947a6d88c4d9ba63cab2ab12201b12a8d7f0fb27ea966dda1e77112c`)
-- 직접 링크: https://github.com/reachman08/SafeMemo/raw/main/releases/SecretMemo-v1.5.3.apk
+- 패키지: `com.jihoon.safememo` · 버전: `1.5.4` (versionCode 17) · minSdk 33 · targetSdk 35
+- 다운로드: [`releases/SecretMemo-v1.5.4.apk`](releases/SecretMemo-v1.5.4.apk) (`73,412,948` bytes · SHA-256 `2b6e754b62765f08166cff3684608d8406b75a22cee9edee23e026fd38c48ad3`)
+- 직접 링크: https://github.com/reachman08/SafeMemo/raw/main/releases/SecretMemo-v1.5.4.apk
 - 업데이트 정보: [`releases/update.json`](releases/update.json)
 - 제목 아이콘 목록(GitHub에서 추가): [`releases/icons.json`](releases/icons.json)
 - 앱 아이콘: 노트 + 펜 + 자물쇠/열쇠 (`mipmap-anydpi-v26` 적응형 + `mipmap-*` PNG)
@@ -28,6 +28,14 @@
 > 암호화된 메모가 그대로 유지됩니다.
 
 ## 주요 기능
+
+- 🛡️ **빈 백업 버그 수정** (v1.5.4) — Google 드라이브·BeeFiles로 백업할 때 파일 선택 창을 고르는 사이 앱이 잠겨 `memos`·`tagGroups` 메모리 목록이 비면 **메모 0개·사진 0장**인 빈 `.safememo` 파일이 저장되고 `백업 파일을 저장했습니다 (메모 0개, 사진 0장)`이 뜨던 버그를 고쳤습니다(그 파일을 불러오면 `백업 파일에 메모가 없습니다`가 떴습니다)
+  - **백업은 이제 금고(vault)에서 직접 읽습니다** — `runExport(uri)`·`launchShareBackup()` 모두 워커 스레드에서 `vault.loadMemos()`·`vault.loadTagGroups()` 를 읽어 `buildEncryptedBackup()` 으로 다시 암호화합니다. Android Keystore 키는 사용자 인증을 요구하지 않아(`setUserAuthenticationRequired(false)`) 잠금 상태여도 복호화되므로, 선택 창에서 앱이 잠겨도 메모·사진·그룹이 빠짐없이 백업됩니다(메모 내용을 화면에 보여 주거나 `showList()` 를 부르지 않음)
+  - **빈 백업은 저장하지 않습니다** — 순수 Kotlin `core/BackupExportPolicy.shouldWrite(memos, photos, groups)`·`shouldWrite(archive)` 가 메모·사진·그룹이 모두 0개면 false → 파일을 쓰지 않고(선택 창이 미리 만들어 둔 빈 파일은 `DocumentsContract.deleteDocument` 로 정리) `빈 백업은 저장하지 않았습니다` 안내 창을 띄웁니다
+  - **실제로 담긴 개수로 안내** — `buildEncryptedBackup()` 이 `EncryptedBackup(blob, memoCount, photoCount, groupCount)` 을 돌려줘 저장 완료 문구가 아카이브에 실제로 들어간 메모·사진 수를 씁니다
+  - **백업 비밀번호를 잃지 않습니다** — `pendingBackupPassword`·`pendingImportBytes` 와 파일 선택 창 대기 표시(`exportPickerOpen`·`importPickerOpen`)를 `Session` 으로 옮겨, 선택 창을 기다리는 동안 `onStop()`→`lockNow()` 가 불려도 아직 쓸 백업 비밀번호를 지우지 않고(화면 회전에도 유지), 액티비티가 완전히 닫힐 때(`onDestroy` + `isFinishing`)에만 0으로 채워 버립니다. `launchShareBackup()` 이 파일을 만드는 사이 잠기면 임시 파일을 지우고 `앱이 잠겨 백업 공유를 취소했습니다` 안내를 띄우며, 불러오기(`readImportFile`·`runImportDecrypt`)도 잠금 중에는 잠금 화면 위에 비밀번호·복원 확인 창을 띄우지 않습니다
+  - 문자열 6개 추가(4개 파일 동일 키 349개): `backup_export_empty_title`·`backup_export_empty_message`·`backup_export_expired_title`·`backup_export_expired_message`·`backup_share_locked_title`·`backup_share_locked_message`
+  - core `BackupExportPolicy` + `BackupExportPolicyTest` 11개, `BackupExportRoundTripTest` 6개(`SMEMOAR5` + `BackupCrypto` 왕복: 빈 아카이브 거부 · `isSecret` · 개별 잠금 4자리/긴 비밀번호 · 아이콘 · 태그 그룹 · 사진 바이트)
 
 - ➡️ **⠿ 드래그 손잡이를 카드 오른쪽으로 이동** (v1.5.3) — 사용자 요청(#15700): "이동을 할 때 사용하는 점6개를 오른쪽 으로 이동 하여 배치해서 만들어"
   - 메모 목록 카드의 **`⠿` 6점 끌기 손잡이**를 카드 왼쪽에서 **카드 맨 오른쪽(📌 고정 버튼 오른쪽)**으로 옮겼습니다 — 터치 영역은 그대로 **40×44dp**, 누르는 즉시 끌어서 위/아래로 순서를 옮기는 `dragHandleListener(card, m.id)`·`dragCard === card` 로직도 그대로입니다
@@ -271,7 +279,7 @@ export GRADLE_USER_HOME=/workspace/.toolchain/gradle-home
 /workspace/.toolchain/gradle-8.10.2/bin/gradle testDebugUnitTest assembleDebug lintDebug
 ```
 
-- 단위 테스트 **326개** (JVM): AES-256-GCM 왕복/잘못된 키/변조·IV·태그·AAD 거부, PIN 해시/검증,
+- 단위 테스트 **368개** (JVM): AES-256-GCM 왕복/잘못된 키/변조·IV·태그·AAD 거부, PIN 해시/검증,
   백업 비밀번호 아카이브 왕복/변조 거부, 메모·사진 설명(캡션)·비밀 메모·시각 직렬화 왕복, 업데이트 URL 검증,
   v1.1.0 개별 메모 잠금(해시/검증/힌트 정규화·salt), 10분 빠른 확인 세션 만료/남은 분,
   v1.2.0 4자리 자동 제출 키패드 상태 머신(4번째 숫자 자동 제출·검증 중 입력 무시·틀림 후 초기화 재입력·입력→확인 흐름·
@@ -297,11 +305,14 @@ export GRADLE_USER_HOME=/workspace/.toolchain/gradle-home
   v1.5.0 온디바이스 번역(`TranslationPolicy`: KO/JA/EN 감지·가나/한자·섞인 글, 숫자만·전화번호·URL/이메일만·비밀번호/ID 토큰 제외, `targetLangForApp` 시스템 로케일 매핑·미지원 언어는 영어, `shouldAutoTranslate` 기능 꺼짐·비밀 메모·개별 잠금·같은 언어·번역 불가 글 제외, 제목/본문이 서로 다른 언어일 때 필드별 판단, `cacheKey` 메모 수정·언어 변경 시 무효·대소문자/지역 태그 정규화, `chunkText` 최대 길이·줄바꿈·문장 경계·서로게이트 보존),
   v1.5.1 사용자 지정 메모 순서(`MemoOrder`: 저장 순서 없을 때 기본 정렬(📌 고정 → 저장 시각 최신순), 사용자 지정 순서 보존·📌 고정보다 우선, 새 메모 맨 위 최신순, `normalize`/`prune` 지워진 ID·중복·잘못된 ID 정리, `move`/`moveUp`/`moveDown` 전체 목록 이동·맨 위/맨 아래·범위 보정·잘못된 이동 무시, `reorderVisible`/`moveInSubset`/`moveUpInSubset`/`moveDownInSubset` 부분집합(전체 vs 📁 그룹 폴더) 슬롯만 교환·보이지 않는 메모 자리 유지, `canonicalFullOrder`, `encode`/`decode` `MEMORD1` 왕복·손상/잘못된 ID/과대 개수 거부, AesGcm `AAD=memo_order` 결합, 잠긴 메모 잠금 상태·`MemoCardPrivacy` 가림 규칙 불변), v1.5.1 번역 규칙 보완(`TranslationPolicy.isSkippedPair`: EN→JA 만 false, EN→JA 제목/본문 그대로 · KO→JA · JA→KO · KO→EN · JA→EN · EN→KO 는 true, 한국어 제목+영어 본문 혼합 메모는 한국어 필드만 번역),
   v1.5.2 드래그 순서 이동 계산(`DragReorder`: `isCardTag`·`cardIndexOf`·`cardIndexOfChild` — host 자식 중 비카드 헤더/추가 알약을 세지 않는 카드 인덱스 매핑, `slotCenters`·`targetIndex` 가장 가까운 슬롯·경계값·NaN 보정·빈 목록 -1, `shiftSlots` 위/아래 형제가 비켜줄 슬롯 수, `moveIds` 최종 ID 순서, `applyVisibleMove` 전체/그룹 폴더 부분집합 반영), `DragReorderTest` 25개(헤더 오프셋 · 카드 0/가운데/마지막 카드 위아래 · 98개 메모 · 빈 목록/잘못된 인덱스/NaN · 비켜주기 · 이동 후 원본 불변 · 그룹 폴더 부분집합),
+  v1.5.4 빈 백업 방지(`BackupExportPolicy`: 메모 0·사진 0·그룹 0 만 false, 메모·사진·그룹 각각 하나만 있어도 true, 음수 개수는 빈 것으로 취급, `ArchiveData` 기준 `isEmpty`/`shouldWrite`) + `BackupExportPolicyTest` 11개, `SMEMOAR5`+`BackupCrypto` 왕복(`BackupExportRoundTripTest` 6개 — 비밀 메모 `isSecret`·개별 잠금 4자리/긴 비밀번호·힌트·아이콘·태그 그룹·사진 바이트 보존, 빈 아카이브는 왕복은 되지만 저장 거부, 메모만·사진만·그룹만 있는 아카이브는 저장 허용, 잘못된 비밀번호 거부),
 - 소스: `app/src/main/java/com/jihoon/safememo/` (UI·저장소·업데이트·`PinKeypadScreen.kt`·`OnDeviceTranslatorManager.kt`), `.../core/` (순수 Kotlin 암호화/백업/잠금·키패드·빠른 묶기·스크린샷 정책·번역 정책·메모 순서·드래그 순서 계산 로직)
-- 문자열 리소스: `values`(한국어 기본) · `values-ko` · `values-en` · `values-ja` — 키 343개 동일 (v1.5.3은 문자열 변경 없음)
-- APK 크기: v1.5.2 72,865,209 bytes → **v1.5.3 72,865,209 bytes** (크기 동일 — 바뀐 항목은 `AndroidManifest.xml`(versionCode 16·versionName 1.5.3)과 `classes4.dex`(손잡이 배치)뿐, 네이티브 라이브러리·문자열·리소스 변화 없음). 빌드 환경 메모리(4GB) 때문에 `testDebugUnitTest assembleDebug` 와 `lintDebug` 는 별도 실행했습니다(둘 다 성공, **단위 테스트 351개 전부 통과**, lint **0 errors**·80 warnings).
+- 문자열 리소스: `values`(한국어 기본) · `values-ko` · `values-en` · `values-ja` — 키 349개 동일 (v1.5.4는 6개 추가: `backup_export_empty_title`·`backup_export_empty_message`·`backup_export_expired_title`·`backup_export_expired_message`·`backup_share_locked_title`·`backup_share_locked_message`)
+- APK 크기: v1.5.3 72,865,209 bytes → **v1.5.4 73,412,948 bytes** (내용은 `AndroidManifest.xml`(versionCode 17·versionName 1.5.4)·`classes2~4.dex`·`resources.arsc` 만 커졌고, 나머지 +54만 바이트는 `lib/arm64-v8a/libtranslate_jni.so` 앞 zipalign 정렬 여백). 빌드 환경 메모리(4GB) 때문에 `testDebugUnitTest assembleDebug` 와 `lintDebug` 는 별도 실행했습니다(둘 다 성공, **단위 테스트 368개 전부 통과**, lint **0 errors**·80 warnings).
 
 ## 이번 빌드에서 실기기로 아직 확인하지 못한 부분
+
+- Galaxy S25 Ultra에서 v1.5.4 빈 백업 수정의 실제 확인: ① 앱 잠금을 켠 상태에서 설정 → `⬇ 구글 드라이브 / 파일에 암호화 백업` → 비밀번호 입력 → Google 드라이브·BeeFiles에서 저장 위치를 고르는 동안 화면을 끄거나 다른 앱을 갔다 와(자동 잠금) 저장해도 `백업 파일을 저장했습니다 (메모 N개, 사진 M장)`에 실제 개수가 나오고, 그 파일을 `⬆ 불러오기`로 복원했을 때 메모·사진·그룹이 그대로 돌아오는지 ② 금고에 메모가 하나도 없을 때(또는 모든 파일을 읽지 못할 때) 빈 `.safememo` 를 쓰지 않고 `빈 백업은 저장하지 않았습니다` 창이 뜨고 선택 창이 만든 빈 파일이 남지 않는지 ③ `📤 암호화 백업 공유 (BeeFiles 등)`도 잠금 상태에서 같은 개수로 백업되는지 ④ 불러오기 파일 선택 중 앱이 잠겼을 때 잠금 화면 위에 비밀번호 창이 뜨지 않는지
 
 - Galaxy S25 Ultra에서 v1.5.3 손잡이 배치의 실제 모습: ① 목록 카드에서 `⠿` 6점 손잡이가 카드 맨 오른쪽(📌 버튼 오른쪽, 8dp 간격)에 세로 가운데로 보이는지 ② 카드 왼쪽의 제목·아이콘·저장 날짜가 카드 왼쪽 가장자리에 가지런히 정렬돼 보이는지 ③ 오른쪽 `⠿` 손잡이를 누르고 위/아래로 끌 때 v1.5.2처럼 카드가 손가락을 따라오고 순서가 바뀌는지 ④ 길게 눌러 여러 개 선택 모드에서는 왼쪽 ✓ 배지가 그대로이고 손잡이는 보이지 않는지 ⑤ 잠긴 메모 🔒/🔑 마스킹이 그대로인지
 - Galaxy S25 Ultra에서 v1.5.2 드래그 수정의 실제 모습: ① 목록(98개)에서 카드 왼쪽 `⠿` 손잡이를 누르고 상/하로 끌 때 **첫 슬롯 교체 순간에도 앱이 꺼지지 않고** 카드가 손가락을 따라오며 형제 카드가 비켜주는지 ② 카드를 길게 누른 뒤 끌어도 손가락을 따라오고 같은 방식으로 이동하는지(길게 눌렀다 그냥 떼면 기존 멀티 선택) ③ 맨 위 카드를 맨 아래로 / 맨 아래 카드를 맨 위로 / 가운데 끼워 넣기 · 화면 가장자리 자동 스크롤 · 📁 그룹 폴더 안에서 이동 ④ 손을 뗀 뒤 순서가 즉시 반영되고 앱을 껐다 켜도 유지되는지 ⑤ 잠긴 메모 🔒/🔑 마스킹이 그대로인지
@@ -326,6 +337,10 @@ export GRADLE_USER_HOME=/workspace/.toolchain/gradle-home
 - Galaxy S25 Ultra에서 v1.4.7 기능의 실제 모습: ① 선택 막대의 빨간 `🗑 삭제` 버튼이 좁은 화면에서 잘리지 않는지·확인 창 개수/잠긴 메모 문구·삭제 뒤 목록과 그룹 개수 갱신·`메모 N개 삭제됨` 토스트·카테고리 칩 선택 중에는 보이지 않는지 ② 편집기 제목 왼쪽 44×44 아이콘 칩과 4열 아이콘 선택 창(32개+`없음`+`↻`)·목록 카드/그룹 폴더/그룹에 추가 체크리스트의 제목 옆 아이콘(잠긴 메모 포함) ③ `GitHub 업데이트 확인`의 아이콘 새로고침 문구와 아이콘 선택 창 `↻` 동작(실제 GitHub `releases/icons.json` 내려받기)
 
 ## 버전 기록
+
+- **v1.5.4** (versionCode 17) — 사용자 신고: 빈 백업 파일(메모 0개·사진 0장)이 저장되고 불러오면 "백업 파일에 메모가 없습니다"가 뜸.
+  **원인**: 파일 선택 창(ACTION_CREATE_DOCUMENT)을 고르는 동안 `Session.skipAutoLock` 이 첫 `onStop()` 에서 1→0 으로 소비되고, 다시 `onStop()` 이 오며 `lockNow()` 가 `memos.clear()`·`tagGroups.clear()` 를 실행하면, 돌아와서 `runExport(uri)` 가 비어 버린 메모리 목록을 스냅샷으로 삼아 0개짜리 유효한 `.safememo` 를 쓰고 "저장했습니다 (메모 0개, 사진 0장)"을 표시. `launchShareBackup()` 도 UI 스레드의 메모리 목록을 스냅샷으로 썼음.
+  **수정**: ① 내보내기·공유 모두 워커 스레드에서 `vault.loadMemos()`·`vault.loadTagGroups()` 를 암호화 금고에서 직접 읽어 백업(Android Keystore 키는 `setUserAuthenticationRequired(false)` 라 잠금 중에도 복호화 가능, 화면에 메모 내용을 표시하거나 `showList()` 를 부르지 않음) ② `core/BackupExportPolicy.shouldWrite` 로 메모 0·사진 0·그룹 0 인 빈 스냅샷은 파일로 쓰지 않고(선택 창이 만든 빈 파일은 정리) 안내 창 표시 ③ `buildEncryptedBackup()` 이 실제 포함된 `EncryptedBackup(blob, memoCount, photoCount, groupCount)` 을 반환해 저장 완료·검증에 사용 ④ `pendingBackupPassword`·`pendingImportBytes`·선택 창 대기 표시를 `Session` 으로 옮겨 선택 창을 기다리는 사이 `lockNow()` 가 백업 비밀번호를 지우지 않게 하고(화면 회전·종료 정리 포함), 공유 파일 생성 중 잠기면 임시 파일을 지우고 안내 창 표시, 불러오기도 잠금 화면 위에 창을 띄우지 않음. core `BackupExportPolicy` + `BackupExportPolicyTest` 11개·`BackupExportRoundTripTest` 6개 추가(총 368개 통과), lint 0 errors·80 warnings, 문자열 6개 추가(4개 파일 키 349개 동일). APK 73,412,948 bytes(SHA-256 `2b6e754b62765f08166cff3684608d8406b75a22cee9edee23e026fd38c48ad3`), 같은 키스토어로 서명해 덮어쓰기 업데이트 시 메모·사진·PIN·아이콘·키패드·그룹·순서 유지.
 
 - **v1.5.3** (versionCode 16) — 사용자 요청(#15700): "이동을 할 때 사용하는 점6개를 오른쪽 으로 이동 하여 배치해서 만들어".
   **⠿ 끌기 손잡이 오른쪽 이동**: 메모 목록 카드(`buildCard`)의 `⠿` 6점 손잡이를 카드 왼쪽에서 **카드 맨 오른쪽(📌 고정 버튼 오른쪽)**으로 옮겼습니다 — 터치 영역은 그대로 40×44dp, `dragHandleListener(card, m.id)`·`dragCard === card` 로직 그대로, 📌 버튼과 8dp 간격(카드 오른쪽 여백 8dp). 손잡이가 왼쪽에서 빠진 만큼 제목·아이콘·저장 날짜는 카드 왼쪽 가장자리(14dp)에서 시작합니다. 선택 모드 체크 배지·잠긴 메모 🔒/🔑 마스킹·v1.5.2 `translationY` 드래그 계산(`DragReorder`)은 변경 없음. 문자열 변경 없음(4개 파일 키 343개 동일), 단위 테스트 351개 전부 통과, lint 0 errors·80 warnings, APK 72,865,209 bytes(v1.5.2와 같은 크기 — `AndroidManifest.xml`과 `classes4.dex`만 변경), 같은 키스토어로 서명해 덮어쓰기 업데이트 시 메모·사진·PIN·아이콘·키패드·그룹·순서 유지.

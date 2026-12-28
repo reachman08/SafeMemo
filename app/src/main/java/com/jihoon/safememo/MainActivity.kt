@@ -18,6 +18,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.LocaleList
 import android.os.SystemClock
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.text.Editable
 import android.text.InputType
@@ -52,6 +53,7 @@ import com.jihoon.safememo.core.ArchiveData
 import com.jihoon.safememo.core.ArchiveMerger
 import com.jihoon.safememo.core.ArchivePhoto
 import com.jihoon.safememo.core.BackupCrypto
+import com.jihoon.safememo.core.BackupExportPolicy
 import com.jihoon.safememo.core.DragReorder
 import com.jihoon.safememo.core.MemoDelete
 import com.jihoon.safememo.core.MemoDeletePlan
@@ -130,6 +132,12 @@ class MainActivity : FragmentActivity() {
             var quickUnlockedUntilMs = 0L
             /** v1.5.0: 방금 언어를 바꿔 다시 만들어진 화면인가 (번역 안내 토스트 1번) */
             var justSwitchedLanguage = false
+            /** v1.5.4: 백업 내보내기·가져오기 파일 선택 창(ACTION_CREATE_DOCUMENT / ACTION_OPEN_DOCUMENT)을 기다리는 중인가 */
+            var exportPickerOpen = false
+            var importPickerOpen = false
+            /** v1.5.4: 파일 선택 창을 다녀온 뒤 이어서 쓸 백업 비밀번호·가져온 파일 (화면 회전에도 유지) */
+            var pendingBackupPassword: CharArray? = null
+            var pendingImportBytes: ByteArray? = null
         }
 
         /** 무거운 암호화/파일 작업용 공용 워커 스레드 하나 (앱 전체 공유) */
@@ -287,9 +295,7 @@ class MainActivity : FragmentActivity() {
     private var modalPinCancel: (() -> Unit)? = null
     private var activeLongDialog: LongPinDialog? = null
 
-    // 백업/업데이트 대기 상태
-    private var pendingBackupPassword: CharArray? = null
-    private var pendingImportBytes: ByteArray? = null
+    // 백업/업데이트 대기 상태 (v1.5.4: 백업 비밀번호·가져온 바이트는 Session 으로 옮겨 화면 회전에도 유지)
     private var pendingApkFile: File? = null
     private var updateCheckInProgress = false
     private var updateDownloadInProgress = false
@@ -400,6 +406,14 @@ class MainActivity : FragmentActivity() {
     override fun onDestroy() {
         main.removeCallbacks(translationRefreshRunnable)
         if (::translator.isInitialized) translator.close()
+        // v1.5.4: 화면 회전이 아니라 액티비티가 완전히 닫힐 때는 파일 선택 창을 기다리던 흐름과
+        // 메모리에 남은 백업 비밀번호·가져온 파일을 버린다 (잠금 해제 없이 다시 열어도 남지 않게)
+        if (isFinishing) {
+            Session.exportPickerOpen = false
+            Session.importPickerOpen = false
+            clearPendingBackupPassword()
+            clearPendingImportBytes()
+        }
         super.onDestroy()
     }
 
@@ -668,8 +682,11 @@ class MainActivity : FragmentActivity() {
         activeLongDialog = null
         clearModalPinState()
         dismissAllDialogs()
-        pendingBackupPassword = null
-        pendingImportBytes = null
+        // v1.5.4: 백업 파일 선택 창(Google 드라이브·BeeFiles 등)을 기다리는 동안에는
+        // 그 흐름이 돌아와서 쓸 백업 비밀번호·가져온 파일을 지우지 않는다 — 지우면 저장 결과를 조용히 잃는다.
+        // (runExport() 가 vault 에서 직접 읽어 백업을 마친 뒤 성공·실패 모두 비워 버린다)
+        if (!Session.exportPickerOpen) clearPendingBackupPassword()
+        if (!Session.importPickerOpen) clearPendingImportBytes()
         showLockScreen(autoBiometric = true)
     }
 
@@ -6232,6 +6249,30 @@ class MainActivity : FragmentActivity() {
 
     // ---------------------------------------------------------------- backup: export / share / import
 
+    /** v1.5.4: 메모리에 들고 있는 백업 비밀번호를 0으로 채워 지운다 */
+    private fun clearPendingBackupPassword() {
+        Session.pendingBackupPassword?.fill('\u0000')
+        Session.pendingBackupPassword = null
+    }
+
+    /** v1.5.4: 가져온 백업 파일 바이트를 0으로 채워 지운다 */
+    private fun clearPendingImportBytes() {
+        Session.pendingImportBytes?.fill(0)
+        Session.pendingImportBytes = null
+    }
+
+    /** v1.5.4: 빈 백업을 쓰지 않을 때, 파일 선택 창(ACTION_CREATE_DOCUMENT)이 미리 만들어 둔 빈 파일을 지운다 */
+    private fun deleteCreatedDocumentQuietly(uri: Uri) {
+        try {
+            DocumentsContract.deleteDocument(contentResolver, uri)
+        } catch (_: Throwable) {
+            try {
+                contentResolver.delete(uri, null, null)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     private fun backupPasswordEdit(hintText: String): EditText =
         EditText(this).apply {
             hint = hintText
@@ -6273,7 +6314,7 @@ class MainActivity : FragmentActivity() {
                     }
                     else -> {
                         dlg.dismiss()
-                        pendingBackupPassword = p1.toCharArray()
+                        Session.pendingBackupPassword = p1.toCharArray()
                         if (shareInstead) launchShareBackup() else launchCreateBackupDocument()
                     }
                 }
@@ -6299,37 +6340,50 @@ class MainActivity : FragmentActivity() {
         }
         try {
             Session.skipAutoLock++
+            Session.exportPickerOpen = true
             startActivityForResult(intent, REQ_EXPORT_BACKUP)
         } catch (_: Throwable) {
+            Session.exportPickerOpen = false
             if (Session.skipAutoLock > 0) Session.skipAutoLock--
-            pendingBackupPassword = null
+            clearPendingBackupPassword()
             showAlertText(getString(R.string.backup_export_failed, "no document picker"))
         }
     }
 
     /** 같은 암호화 백업을 cacheDir/backup 에 만들어 시스템 공유 창(ACTION_SEND)으로 보낸다 (BeeFiles 등) */
     private fun launchShareBackup() {
-        val password = pendingBackupPassword
-        pendingBackupPassword = null
+        val password = Session.pendingBackupPassword
+        Session.pendingBackupPassword = null
         if (password == null || password.isEmpty()) return
         val name = newBackupFileName()
-        val snapshot = memos.toList()
-        val groupsSnapshot = tagGroups.toList()
         showProgressDialog(getString(R.string.backup_export_progress_title), getString(R.string.backup_export_progress_message))
         worker.execute {
             try {
+                // v1.5.4: 메모리 목록 대신 암호화 금고(vault)에서 직접 읽는다 — 잠금으로 화면 목록이 비어도
+                // 금고의 메모·그룹을 빠짐없이 백업한다 (사용자의 백업 비밀번호로만 열 수 있음)
+                val snapshot = vault.loadMemos()
+                val groupsSnapshot = vault.loadTagGroups()
+                val built = buildEncryptedBackup(snapshot, groupsSnapshot, password)
+                if (!BackupExportPolicy.shouldWrite(built.memoCount, built.photoCount, built.groupCount)) {
+                    main.post {
+                        dismissProgressDialog()
+                        showAlertText(getString(R.string.backup_export_empty_title), getString(R.string.backup_export_empty_message))
+                    }
+                    return@execute
+                }
                 val dir = File(cacheDir, "backup").apply { mkdirs() }
                 dir.listFiles()?.forEach { it.delete() }
                 val file = File(dir, name)
-                val blob = buildEncryptedBackup(snapshot, groupsSnapshot, password)
                 file.outputStream().use { out ->
-                    out.write(blob)
+                    out.write(built.blob)
                     out.flush()
                 }
                 main.post {
                     dismissProgressDialog()
                     if (!Session.unlocked) {
+                        // v1.5.4: 공유 파일을 만드는 사이 앱이 잠겼으면 파일을 지우고 안내 창을 띄운다 (조용히 끝내지 않음)
                         file.delete()
+                        showAlertText(getString(R.string.backup_share_locked_title), getString(R.string.backup_share_locked_message))
                         return@post
                     }
                     shareBackupFile(file)
@@ -6366,8 +6420,16 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /** v1.5.4: 실제로 아카이브에 담긴 암호문과 개수 (메모리 목록 미리보기가 아니라 결과 기준) */
+    private class EncryptedBackup(
+        val blob: ByteArray,
+        val memoCount: Int,
+        val photoCount: Int,
+        val groupCount: Int
+    )
+
     /** 메모(암호화된 사진 + 설명 포함)와 카테고리 그룹(v1.3.0+)을 평문 아카이브로 모아 백업 비밀번호로 AES-256-GCM 암호화 */
-    private fun buildEncryptedBackup(snapshot: List<MemoRecord>, groupsSnapshot: List<TagGroup>, password: CharArray): ByteArray {
+    private fun buildEncryptedBackup(snapshot: List<MemoRecord>, groupsSnapshot: List<TagGroup>, password: CharArray): EncryptedBackup {
         try {
             val photos = ArrayList<ArchivePhoto>()
             val memosOut = ArrayList<MemoRecord>()
@@ -6384,34 +6446,56 @@ class MainActivity : FragmentActivity() {
                 }
                 memosOut.add(if (kept.size == m.photos.size) m else m.copy(photos = kept))
             }
-            val archive = ArchiveCodec.encodeArchive(ArchiveData(memosOut, photos, groupsSnapshot))
-            return BackupCrypto.encrypt(archive, password, BackupCrypto.DEFAULT_ITERATIONS)
+            val archive = ArchiveData(memosOut, photos, groupsSnapshot)
+            // v1.5.4: 메모·사진·그룹이 모두 0개인 빈 아카이브는 암호화하지 않고 빈 결과를 돌려준다
+            // (호출한 쪽에서 BackupExportPolicy 로 확인해 파일을 쓰지 않고 안내 창을 띄운다)
+            val blob = if (BackupExportPolicy.shouldWrite(archive)) {
+                BackupCrypto.encrypt(ArchiveCodec.encodeArchive(archive), password, BackupCrypto.DEFAULT_ITERATIONS)
+            } else {
+                ByteArray(0)
+            }
+            return EncryptedBackup(blob, archive.memos.size, archive.photos.size, archive.tagGroups.size)
         } finally {
             password.fill('\u0000')
         }
     }
 
     private fun runExport(uri: Uri) {
-        val password = pendingBackupPassword
-        pendingBackupPassword = null
-        if (password == null || password.isEmpty()) return
-        val snapshot = memos.toList()
-        val groupsSnapshot = tagGroups.toList()
+        val password = Session.pendingBackupPassword
+        Session.pendingBackupPassword = null
+        if (password == null || password.isEmpty()) {
+            // v1.5.4: 파일 선택 창이 미리 만들어 둔 빈 파일을 남기지 않고 다시 시도하라고 알린다
+            deleteCreatedDocumentQuietly(uri)
+            showAlertText(getString(R.string.backup_export_expired_title), getString(R.string.backup_export_expired_message))
+            return
+        }
         showProgressDialog(getString(R.string.backup_export_progress_title), getString(R.string.backup_export_progress_message))
         worker.execute {
             try {
-                val blob = buildEncryptedBackup(snapshot, groupsSnapshot, password)
+                // v1.5.4: 메모리 목록(memos·tagGroups)은 파일 선택 창을 고르는 사이 자동 잠금으로 비워질 수 있다.
+                // 화면 상태와 상관없이 암호화 금고(vault)에서 직접 읽어 사용자의 백업 비밀번호로 다시 암호화한다.
+                val snapshot = vault.loadMemos()
+                val groupsSnapshot = vault.loadTagGroups()
+                val built = buildEncryptedBackup(snapshot, groupsSnapshot, password)
+                if (!BackupExportPolicy.shouldWrite(built.memoCount, built.photoCount, built.groupCount)) {
+                    // 빈 .safememo 를 조용히 쓰지 않는다 — 선택 창이 만들어 둔 빈 파일을 지우고 안내 창을 띄운다
+                    deleteCreatedDocumentQuietly(uri)
+                    main.post {
+                        dismissProgressDialog()
+                        showAlertText(getString(R.string.backup_export_empty_title), getString(R.string.backup_export_empty_message))
+                    }
+                    return@execute
+                }
                 val out = contentResolver.openOutputStream(uri, "wt")
                     ?: throw IllegalStateException("cannot open output")
                 out.use {
-                    it.write(blob)
+                    it.write(built.blob)
                     it.flush()
                 }
-                val count = snapshot.size
-                val photoCount = snapshot.sumOf { it.photos.size }
                 main.post {
                     dismissProgressDialog()
-                    showToast(getString(R.string.backup_export_success, count, photoCount))
+                    // 잠금 화면으로 돌아갔더라도 메모 내용은 보여 주지 않고 저장 결과만 알린다 (showList() 호출 없음)
+                    showToast(getString(R.string.backup_export_success, built.memoCount, built.photoCount))
                 }
             } catch (e: Throwable) {
                 main.post {
@@ -6430,8 +6514,10 @@ class MainActivity : FragmentActivity() {
         }
         try {
             Session.skipAutoLock++
+            Session.importPickerOpen = true
             startActivityForResult(intent, REQ_IMPORT_BACKUP)
         } catch (_: Throwable) {
+            Session.importPickerOpen = false
             if (Session.skipAutoLock > 0) Session.skipAutoLock--
             showAlertText(getString(R.string.backup_import_failed, "no document picker"))
         }
@@ -6442,11 +6528,18 @@ class MainActivity : FragmentActivity() {
             try {
                 val bytes = readUriBytes(uri, 200 * 1024 * 1024) ?: throw IllegalStateException("empty file")
                 main.post {
-                    pendingImportBytes = bytes
+                    // v1.5.4: 파일을 고르는 사이 앱이 잠겼으면 잠금 화면 위에 비밀번호 창을 띄우지 않고 바이트를 버린다
+                    if (!Session.unlocked) {
+                        bytes.fill(0)
+                        return@post
+                    }
+                    Session.pendingImportBytes = bytes
                     askImportPassword()
                 }
             } catch (e: Throwable) {
-                main.post { showAlertText(getString(R.string.backup_import_failed, e.message ?: e.javaClass.simpleName)) }
+                main.post {
+                    if (Session.unlocked) showAlertText(getString(R.string.backup_import_failed, e.message ?: e.javaClass.simpleName))
+                }
             }
         }
     }
@@ -6474,14 +6567,14 @@ class MainActivity : FragmentActivity() {
             }
         }
         dlg.setOnDismissListener { shownDialogs.remove(dlg) }
-        dlg.setOnCancelListener { pendingImportBytes = null }
+        dlg.setOnCancelListener { clearPendingImportBytes() }
         dlg.show()
         protectPasswordDialog(dlg)
         shownDialogs.add(dlg)
     }
 
     private fun runImportDecrypt(password: CharArray) {
-        val bytes = pendingImportBytes ?: return
+        val bytes = Session.pendingImportBytes ?: return
         showProgressDialog(getString(R.string.backup_import_progress_title), getString(R.string.backup_import_progress_message))
         worker.execute {
             try {
@@ -6490,7 +6583,9 @@ class MainActivity : FragmentActivity() {
                 val archive = ArchiveCodec.decodeArchive(plain)
                 main.post {
                     dismissProgressDialog()
-                    pendingImportBytes = null
+                    clearPendingImportBytes()
+                    // v1.5.4: 복호화하는 사이 앱이 잠겼으면 잠금 화면 위에 복원 확인 창을 띄우지 않는다
+                    if (!Session.unlocked) return@post
                     if (archive.memos.isEmpty() && archive.photos.isEmpty() && archive.tagGroups.isEmpty()) {
                         showAlertText(getString(R.string.backup_import_empty))
                     } else {
@@ -6501,15 +6596,15 @@ class MainActivity : FragmentActivity() {
                 password.fill('\u0000')
                 main.post {
                     dismissProgressDialog()
-                    pendingImportBytes = null
-                    showAlertText(getString(R.string.backup_import_wrong_password))
+                    clearPendingImportBytes()
+                    if (Session.unlocked) showAlertText(getString(R.string.backup_import_wrong_password))
                 }
             } catch (e: Throwable) {
                 password.fill('\u0000')
                 main.post {
                     dismissProgressDialog()
-                    pendingImportBytes = null
-                    showAlertText(getString(R.string.backup_import_failed, e.message ?: e.javaClass.simpleName))
+                    clearPendingImportBytes()
+                    if (Session.unlocked) showAlertText(getString(R.string.backup_import_failed, e.message ?: e.javaClass.simpleName))
                 }
             }
         }
@@ -6723,14 +6818,16 @@ class MainActivity : FragmentActivity() {
                 if (resultCode == RESULT_OK && data != null) handlePickedPhotos(data)
             }
             REQ_EXPORT_BACKUP -> {
+                Session.exportPickerOpen = false
                 val uri = data?.data
                 if (resultCode == RESULT_OK && uri != null) {
                     runExport(uri)
                 } else {
-                    pendingBackupPassword = null
+                    clearPendingBackupPassword()
                 }
             }
             REQ_IMPORT_BACKUP -> {
+                Session.importPickerOpen = false
                 val uri = data?.data
                 if (resultCode == RESULT_OK && uri != null) readImportFile(uri)
             }

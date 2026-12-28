@@ -151,6 +151,12 @@
     <string name="backup_import_success">Imported %1$d memos.</string>
     <string name="backup_import_failed">Backup import failed: %1$s</string>
     <string name="backup_import_empty">The backup file contains no memos.</string>
+    <string name="backup_export_empty_title">Empty backup was not saved</string>
+    <string name="backup_export_empty_message">No memos, photos, or groups could be read from the vault, so no empty backup file was created. Unlock the app and try again, or check that the vault has memos.</string>
+    <string name="backup_export_expired_title">Backup was not saved because the backup password was missing</string>
+    <string name="backup_export_expired_message">The backup password entry was lost, so no file was created. Unlock the app and try again.</string>
+    <string name="backup_share_locked_title">Backup sharing was cancelled because the app locked</string>
+    <string name="backup_share_locked_message">The temporary backup file for sharing was deleted for safety. Unlock the app and try again.</string>
     <string name="update_checking_title">Checking for updates…</string>
     <string name="update_checking_message">Fetching the latest version info from GitHub.</string>
     <string name="update_up_to_date_title">You are up to date</string>

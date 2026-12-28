@@ -151,6 +151,12 @@
     <string name="backup_import_success">메모 %1$d개를 가져왔습니다.</string>
     <string name="backup_import_failed">백업 가져오기에 실패했습니다: %1$s</string>
     <string name="backup_import_empty">백업 파일에 메모가 없습니다.</string>
+    <string name="backup_export_empty_title">빈 백업은 저장하지 않았습니다</string>
+    <string name="backup_export_empty_message">금고에 있는 메모·사진·그룹을 읽지 못해 빈 백업 파일을 만들지 않았습니다. 잠금을 풀고 다시 시도하거나, 금고에 메모가 있는지 확인하세요.</string>
+    <string name="backup_export_expired_title">백업 비밀번호가 없어 저장하지 않았습니다</string>
+    <string name="backup_export_expired_message">백업 비밀번호 입력이 취소되어 파일을 만들지 않았습니다. 잠금을 푼 뒤 다시 시도하세요.</string>
+    <string name="backup_share_locked_title">앱이 잠겨 백업 공유를 취소했습니다</string>
+    <string name="backup_share_locked_message">공유용 임시 백업 파일은 안전하게 삭제했습니다. 잠금을 푼 뒤 다시 시도하세요.</string>
     <string name="update_checking_title">업데이트 확인 중...</string>
     <string name="update_checking_message">GitHub에서 최신 버전 정보를 가져오는 중입니다.</string>
     <string name="update_up_to_date_title">최신 버전입니다</string>
