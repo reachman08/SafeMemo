@@ -14,18 +14,30 @@ class ArchiveFormatException(message: String) : Exception(message)
  *
  * - MemoCodec: 메모 1개 → 바이트 (Android Keystore AES-GCM 으로 감싸 파일로 저장)
  *   제목·본문·태그·고정 여부·비밀 메모 여부·만든 시각·저장 시각
- *   + 첨부 사진 메타데이터 { id, fileName, caption } 포함.
- * - ArchiveCodec: 백업 아카이브 평문 = 매직 "SMEMOAR1" + 메모 목록 + 사진(메타 + 원본 바이트) 목록
+ *   + 첨부 사진 메타데이터 { id, fileName, caption }
+ *   + v1.1.0: 개별 메모 잠금 { lockSalt, lockHash, lockIterations, lockHint }
+ * - ArchiveCodec: 백업 아카이브 평문 = 매직 + 메모 목록 + 사진(메타 + 원본 바이트) 목록
  *   (이 평문 전체를 BackupCrypto 로 AES-256-GCM 암호화해 .safememo 파일이 된다)
+ *
+ * 하위 호환:
+ * - v1.0.0 메모/백업은 매직 "SMEMO1" / "SMEMOAR1" 이고 잠금 필드가 없다 → 그대로 읽어 잠금 필드는 null/0 으로 채운다.
+ * - v1.1.0 부터는 "SMEMO2" / "SMEMOAR2" 로 쓰고, 사진 목록 뒤에 잠금 필드를 덧붙인다.
  *
  * 문자열은 [4바이트 길이][UTF-8 바이트] 로 저장해 길이 제한(65535)을 피한다.
  */
 object ArchiveCodec {
-    private const val MEMO_MAGIC = "SMEMO1"
-    private const val ARCHIVE_MAGIC = "SMEMOAR1"
+    private const val MEMO_MAGIC_V1 = "SMEMO1"
+    private const val MEMO_MAGIC_V2 = "SMEMO2"
+    private const val ARCHIVE_MAGIC_V1 = "SMEMOAR1"
+    private const val ARCHIVE_MAGIC_V2 = "SMEMOAR2"
     private const val MAX_STRING_BYTES = 16 * 1024 * 1024
     private const val MAX_PHOTO_BYTES = 128 * 1024 * 1024
     private const val MAX_ITEMS = 200_000
+    private const val MAX_LOCK_ITERATIONS = 5_000_000
+
+    private const val LOCK_FLAG_SALT = 1
+    private const val LOCK_FLAG_HASH = 2
+    private const val LOCK_FLAG_HINT = 4
 
     private class Reader(bytes: ByteArray) {
         private val bais = ByteArrayInputStream(bytes)
@@ -35,13 +47,13 @@ object ArchiveCodec {
             if (n < 0 || n > bais.available()) throw ArchiveFormatException("데이터가 잘렸거나 손상되었습니다")
         }
 
-        fun readMagic(expected: String) {
-            val magic = ByteArray(expected.length)
-            consume(magic.size)
+        /** 매직을 읽고 어떤 형식인지 알려 준다. 알 수 없으면 예외 */
+        fun readMagic(vararg expected: String) {
+            consume(expected[0].length)
+            val magic = ByteArray(expected[0].length)
             inp.readFully(magic)
-            if (String(magic, StandardCharsets.US_ASCII) != expected) {
-                throw ArchiveFormatException("파일 형식이 맞지 않습니다")
-            }
+            val s = String(magic, StandardCharsets.US_ASCII)
+            if (s !in expected) throw ArchiveFormatException("파일 형식이 맞지 않습니다")
         }
 
         fun readString(): String {
@@ -69,7 +81,7 @@ object ArchiveCodec {
         out.write(b)
     }
 
-    private fun writeMemo(out: DataOutputStream, m: MemoRecord) {
+    private fun writeMemoV2(out: DataOutputStream, m: MemoRecord) {
         writeString(out, m.id)
         writeString(out, m.title)
         writeString(out, m.body)
@@ -85,9 +97,19 @@ object ArchiveCodec {
             writeString(out, p.fileName)
             writeString(out, p.caption)
         }
+        // v1.1.0 잠금 필드
+        var flags = 0
+        if (m.lockSalt != null) flags = flags or LOCK_FLAG_SALT
+        if (m.lockHash != null) flags = flags or LOCK_FLAG_HASH
+        if (m.lockHint != null) flags = flags or LOCK_FLAG_HINT
+        out.writeInt(flags)
+        if (m.lockSalt != null) writeString(out, m.lockSalt)
+        if (m.lockHash != null) writeString(out, m.lockHash)
+        out.writeInt(m.lockIterations)
+        if (m.lockHint != null) writeString(out, m.lockHint)
     }
 
-    private fun readMemo(r: Reader): MemoRecord {
+    private fun readMemo(r: Reader, withLock: Boolean): MemoRecord {
         val id = r.readString()
         val title = r.readString()
         val body = r.readString()
@@ -108,7 +130,29 @@ object ArchiveCodec {
             val caption = r.readString()
             photos.add(PhotoRef(pid, fileName, caption))
         }
-        return MemoRecord(id, title, body, tags, pinned, isSecret, createdAt, updatedAt, photos)
+        if (!withLock) {
+            return MemoRecord(id, title, body, tags, pinned, isSecret, createdAt, updatedAt, photos)
+        }
+        r.consume(4)
+        val flags = r.inp.readInt()
+        if (flags and (LOCK_FLAG_SALT or LOCK_FLAG_HASH or LOCK_FLAG_HINT).inv() != 0) {
+            throw ArchiveFormatException("잠금 정보가 올바르지 않습니다")
+        }
+        val lockSalt = if (flags and LOCK_FLAG_SALT != 0) r.readString() else null
+        val lockHash = if (flags and LOCK_FLAG_HASH != 0) r.readString() else null
+        r.consume(4)
+        val lockIterations = r.inp.readInt()
+        if (lockIterations < 0 || lockIterations > MAX_LOCK_ITERATIONS) {
+            throw ArchiveFormatException("잠금 반복 횟수가 올바르지 않습니다")
+        }
+        val lockHint = if (flags and LOCK_FLAG_HINT != 0) r.readString() else null
+        return MemoRecord(
+            id, title, body, tags, pinned, isSecret, createdAt, updatedAt, photos,
+            lockSalt = lockSalt,
+            lockHash = lockHash,
+            lockIterations = lockIterations,
+            lockHint = lockHint
+        )
     }
 
     // ---------- 메모 1개 ----------
@@ -116,8 +160,8 @@ object ArchiveCodec {
     fun encodeMemo(memo: MemoRecord): ByteArray {
         val baos = ByteArrayOutputStream()
         DataOutputStream(baos).use { out ->
-            out.write(MEMO_MAGIC.toByteArray(StandardCharsets.US_ASCII))
-            writeMemo(out, memo)
+            out.write(MEMO_MAGIC_V2.toByteArray(StandardCharsets.US_ASCII))
+            writeMemoV2(out, memo)
             out.flush()
         }
         return baos.toByteArray()
@@ -125,8 +169,9 @@ object ArchiveCodec {
 
     fun decodeMemo(bytes: ByteArray): MemoRecord {
         val r = Reader(bytes)
-        r.readMagic(MEMO_MAGIC)
-        return readMemo(r)
+        r.readMagic(MEMO_MAGIC_V1, MEMO_MAGIC_V2)
+        val magic = String(bytes, 0, MEMO_MAGIC_V2.length, StandardCharsets.US_ASCII)
+        return readMemo(r, withLock = magic == MEMO_MAGIC_V2)
     }
 
     // ---------- 백업 아카이브 ----------
@@ -134,9 +179,9 @@ object ArchiveCodec {
     fun encodeArchive(data: ArchiveData): ByteArray {
         val baos = ByteArrayOutputStream()
         DataOutputStream(baos).use { out ->
-            out.write(ARCHIVE_MAGIC.toByteArray(StandardCharsets.US_ASCII))
+            out.write(ARCHIVE_MAGIC_V2.toByteArray(StandardCharsets.US_ASCII))
             out.writeInt(data.memos.size)
-            for (m in data.memos) writeMemo(out, m)
+            for (m in data.memos) writeMemoV2(out, m)
             out.writeInt(data.photos.size)
             for (p in data.photos) {
                 writeString(out, p.id)
@@ -153,10 +198,12 @@ object ArchiveCodec {
 
     fun decodeArchive(bytes: ByteArray): ArchiveData {
         val r = Reader(bytes)
-        r.readMagic(ARCHIVE_MAGIC)
+        r.readMagic(ARCHIVE_MAGIC_V1, ARCHIVE_MAGIC_V2)
+        val magic = String(bytes, 0, ARCHIVE_MAGIC_V2.length, StandardCharsets.US_ASCII)
+        val withLock = magic == ARCHIVE_MAGIC_V2
         val memoCount = r.readIntChecked(MAX_ITEMS)
         val memos = ArrayList<MemoRecord>(minOf(memoCount, 256))
-        repeat(memoCount) { memos.add(readMemo(r)) }
+        repeat(memoCount) { memos.add(readMemo(r, withLock)) }
         val photoCount = r.readIntChecked(MAX_ITEMS)
         val photos = ArrayList<ArchivePhoto>(minOf(photoCount, 256))
         repeat(photoCount) {

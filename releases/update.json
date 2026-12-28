@@ -1,10 +1,11 @@
 {
-  "latestVersionCode": 1,
-  "latestVersionName": "1.0.0",
-  "apkUrl": "https://github.com/reachman08/SafeMemo/raw/main/releases/SecretMemo-v1.0.0.apk",
-  "sha256": "cd56d9303d1f03c9aa574324a25eb3ad52536c31b8d3b811666c6e899926e184",
-  "releasedAt": "2026-12-28T12:00:00+09:00",
-  "notes_ko": "첫 릴리스 v1.0.0\n① PIN(4~6자리) + 지문/얼굴 잠금 해제, 백그라운드 전환 시 자동 잠금, 화면 캡처 차단\n② 메모·사진 AES-256-GCM 암호화(Android Keystore 키)\n③ 사진 첨부 + 사진 설명 입력, 편집 화면 인라인 표시, 전체 화면 핀치 줌 뷰어\n④ 비밀 메모: 목록에서 제목만 표시(본문·사진·설명 숨김)\n⑤ 만든 날·저장일(YYYY-MM-DD HH:mm) 표시, 핀 고정·검색·#태그\n⑥ 한국어/English/日本語 + 시스템 기본 언어 선택\n⑦ 구글 드라이브/BeeFiles 암호화 백업·복원 + 공유(ACTION_SEND)\n⑧ GitHub 업데이트 확인(수동 버튼, 설정에서만 접속)",
-  "notes_en": "First release v1.0.0\n1) PIN (4–6 digits) + fingerprint/face unlock, auto-lock when backgrounded, FLAG_SECURE screen capture blocking\n2) AES-256-GCM encryption for memos and photos (Android Keystore key)\n3) Photo attachments with captions, inline in the editor, full-screen pinch-zoom viewer\n4) Secret Memo: list shows the title only (hides body, photos, captions)\n5) Created and saved date (YYYY-MM-DD HH:mm), pin to top, search, #tags\n6) 한국어 / English / 日本語 + System default language selector\n7) Encrypted backup/restore to Google Drive / BeeFiles + share (ACTION_SEND)\n8) Manual GitHub update check (button in Settings only)",
-  "notes_ja": "初回リリース v1.0.0\n① PIN（4〜6桁）＋指紋・顔認証、バックグラウンドで自動ロック、画面キャプチャブロック（FLAG_SECURE）\n② メモ・写真を AES-256-GCM で暗号化（Android Keystore 鍵）\n③ 写真添付＋写真の説明入力、編集画面にインライン表示、全画面ピンチズームビューア\n④ 秘密メモ：一覧ではタイトルのみ表示（本文・写真・説明を隠す）\n⑤ 作成日時・保存日時（YYYY-MM-DD HH:mm）表示、ピン留め・検索・#タグ\n⑥ 한국어 / English / 日本語 ＋ システム既定の言語選択\n⑦ Google ドライブ・BeeFiles への暗号化バックアップ・復元＋共有（ACTION_SEND）\n⑧ GitHub アップデート確認（設定のボタンを押した時のみ接続）"
+  "latestVersionCode": 2,
+  "latestVersionName": "1.1.0",
+  "apkUrl": "https://github.com/reachman08/SafeMemo/raw/main/releases/SecretMemo-v1.1.0.apk",
+  "sha256": "3f646593f398867d027743a0949b74d82ce3525333769f4af6b86853d9849156",
+  "sizeBytes": 5601630,
+  "releasedAt": "2026-12-28T13:20:00+09:00",
+  "notes_ko": "v1.1.0 업데이트\n① 메모마다 개별 비밀번호(🔑 이 메모 개별 비밀번호): 4자 이상 + 선택 힌트, 변경·해제 가능, 원문 없이 salt+해시만 저장\n② 잠긴 메모는 목록에서 제목·🔒/🔑·저장 날짜만 표시하고, 열 때 잠금을 확인합니다\n③ 암호 확인 간소화: 목록 왼쪽 위 ‘🔓 빠른 확인’ 한 번으로 10분간 해제 유지(⏱), ‘🔒 지금 잠그기’로 즉시 잠금\n④ 잠긴 메모 열기 창: 👆 지문으로 바로 열기(켜져 있으면 자동), 👁 비밀번호 보기/숨기기, 앱 기본 PIN으로 열기, ⏱ 10분간 해제 유지\n⑤ 설정에 ‘앱 시작 시 전체 잠금’ 추가(기본 꺼짐 → 일반 메모는 바로 열림) + 앱 기본 PIN 만들기\n⑥ 새 앱 아이콘: 노트 + 펜 + 자물쇠/열쇠\n기존 메모·사진·PIN은 그대로 유지됩니다(덮어쓰기 설치).",
+  "notes_en": "v1.1.0 update\n1) Per-memo password (🔑 Password for this memo only): 4+ characters + optional hint, change or remove, stored only as salt + hash\n2) Locked memos show only the title, 🔒/🔑 and saved date in the list, and ask to unlock when opened\n3) Streamlined unlock: tap ‘🔓 Quick unlock’ at the top-left to stay unlocked for 10 minutes (⏱); tap ‘🔒 Lock now’ to lock immediately\n4) Locked-memo prompt: 👆 Open with fingerprint (auto when enabled), 👁 show/hide password, open with app PIN, ⏱ stay unlocked for 10 min\n5) Settings: ‘Lock the whole app at startup’ (off by default, so normal memos open right away) + create app PIN\n6) New app icon: notebook + pen + lock/key\nExisting memos, photos and PIN are kept (overwrite install).",
+  "notes_ja": "v1.1.0 アップデート\n① メモごとの個別パスワード（🔑 このメモ専用のパスワード）：4文字以上＋任意のヒント、変更・解除可能、ソルト＋ハッシュのみ保存\n② ロックされたメモは一覧ではタイトル・🔒/🔑・保存日時のみ表示し、開くときにロック解除を確認します\n③ 確認を簡略化：一覧左上の「🔓 クイック確認」で10分間そのまま開ける（⏱）、「🔒 今すぐロック」で即時ロック\n④ ロックされたメモを開く画面：👆 指紋ですぐ開く（オンなら自動）、👁 パスワード表示/非表示、アプリの基本PINで開く、⏱ 10分間ロック解除を維持\n⑤ 設定に「起動時にアプリ全体をロック」を追加（既定はオフ → 通常のメモはすぐ開く）＋アプリの基本PINを作成\n⑥ 新しいアプリアイコン：ノート＋ペン＋鍵\n既存のメモ・写真・PINはそのまま維持されます（上書きインストール）。"
 }

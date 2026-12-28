@@ -5,7 +5,8 @@ package com.jihoon.safememo.core
  *
  * - PhotoRef: 메모에 첨부된 사진 1장의 메타데이터 { id, fileName, caption(설명) }.
  *   이 정보는 메모 본문과 함께 AES-256-GCM 암호문 안에 저장된다.
- * - MemoRecord: 메모 1개(제목·본문·태그·고정 여부·만든 시각·저장 시각·첨부 사진 목록)
+ * - MemoRecord: 메모 1개(제목·본문·태그·고정 여부·비밀 메모 여부·만든 시각·저장 시각·첨부 사진 목록
+ *   + v1.1.0 개별 메모 잠금: lockSalt·lockHash·lockIterations·lockHint)
  * - ArchivePhoto: 백업/복원용 사진 1장(설명·파일 이름 + 원본 바이트)
  * - ArchiveData: 백업 아카이브 하나에 담기는 메모 + 사진 묶음
  */
@@ -25,9 +26,23 @@ data class MemoRecord(
     val isSecret: Boolean,
     val createdAt: Long,
     val updatedAt: Long,
-    val photos: List<PhotoRef>
+    val photos: List<PhotoRef>,
+    /** v1.1.0+: 개별 메모 비밀번호의 무작위 salt (Base64, no padding). v1.0.0 메모는 null */
+    val lockSalt: String? = null,
+    /** v1.1.0+: 개별 메모 비밀번호의 PBKDF2-HMAC-SHA256 해시 (Base64, no padding). 원문은 저장하지 않는다 */
+    val lockHash: String? = null,
+    /** v1.1.0+: 개별 메모 비밀번호 해시 반복 횟수. 0 이면 개별 잠금 없음 */
+    val lockIterations: Int = 0,
+    /** v1.1.0+: 잊었을 때 도움말 (선택). 비어 있으면 null */
+    val lockHint: String? = null
 ) {
     val photoIds: List<String> get() = photos.map { it.id }
+
+    /** 이 메모에만 따로 정한 비밀번호가 있는가 */
+    val hasIndividualLock: Boolean get() = !lockHash.isNullOrBlank()
+
+    /** 목록에서 내용을 숨기고, 열 때 잠금 해제가 필요한 메모인가 (비밀 메모 또는 개별 비밀번호) */
+    val isLocked: Boolean get() = isSecret || hasIndividualLock
 }
 
 data class ArchivePhoto(

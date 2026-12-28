@@ -1,25 +1,97 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+    비밀메모(SecretMemo) v1.1.0 앱 아이콘 앞면 — 노트 + 펜 + 자물쇠/열쇠.
+    모든 그림은 적응형 아이콘 108dp 뷰포트의 중앙 66dp 안전 영역(21~87) 안에 들어간다.
+    같은 좌표로 Pillow 렌더링한 레거시 PNG(mipmap-*)와 모양이 일치한다.
+-->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- 자물쇠 고리 -->
+
+    <!-- 1) 노트 본체 (아이보리) -->
     <path
-        android:pathData="M40,52 L40,44 A14,14 0 0 1 68,44 L68,52"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="6"
+        android:fillColor="#FFF9EC"
+        android:pathData="M32.5,23 L60.5,23 A5.5,5.5 0 0 1 66,28.5 L66,78.5 A5.5,5.5 0 0 1 60.5,84 L32.5,84 A5.5,5.5 0 0 1 27,78.5 L27,28.5 A5.5,5.5 0 0 1 32.5,23 Z" />
+    <!-- 책등 (왼쪽, 살짝 어두운 아이보리) -->
+    <path
+        android:fillColor="#E0D3B5"
+        android:pathData="M32.5,23 L36,23 L36,84 L32.5,84 A5.5,5.5 0 0 1 27,78.5 L27,28.5 A5.5,5.5 0 0 1 32.5,23 Z" />
+    <!-- 책등 경계선 -->
+    <path
+        android:strokeColor="#C9B993"
+        android:strokeWidth="1"
         android:strokeLineCap="round"
-        android:fillColor="#00000000" />
-    <!-- 자물쇠 몸통 -->
+        android:fillColor="#00000000"
+        android:pathData="M36,23 L36,84" />
+    <!-- 줄노트 가로줄 -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M34,52 L74,52 A6,6 0 0 1 80,58 L80,80 A6,6 0 0 1 74,86 L34,86 A6,6 0 0 1 28,80 L28,58 A6,6 0 0 1 34,52 Z" />
+        android:strokeColor="#9DB0C7"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M41,47 L63,47 M41,55 L63,55 M41,63 L63,63 M41,71 L63,71" />
+
+    <!-- 2) 펜: (54,44) 중심으로 반시계 35° 회전 → 오른쪽 위가 들린 대각선 펜 -->
+    <group
+        android:pivotX="54"
+        android:pivotY="44"
+        android:rotation="-35">
+        <!-- 펜촉 (짙은 남색) -->
+        <path
+            android:fillColor="#1B2947"
+            android:pathData="M29,44 L38,39.6 L38,48.4 Z" />
+        <!-- 펜 몸통 (선명한 파랑) -->
+        <path
+            android:fillColor="#3B82F6"
+            android:pathData="M43.8,40.2 L67.5,40.2 A3.8,3.8 0 0 1 71.3,44 A3.8,3.8 0 0 1 67.5,47.8 L43.8,47.8 A3.8,3.8 0 0 1 40,44 A3.8,3.8 0 0 1 43.8,40.2 Z" />
+        <!-- 펜촉 금장 링 -->
+        <path
+            android:fillColor="#F5B942"
+            android:pathData="M37.2,39.6 L39.3,39.6 A1.3,1.3 0 0 1 40.6,40.9 L40.6,47.1 A1.3,1.3 0 0 1 39.3,48.4 L37.2,48.4 Z" />
+        <!-- 몸통 하이라이트 -->
+        <path
+            android:fillColor="#BBD6FF"
+            android:pathData="M43.5,41.6 L64.5,41.6 A0.8,0.8 0 0 1 65.3,42.4 A0.8,0.8 0 0 1 64.5,43.2 L43.5,43.2 A0.8,0.8 0 0 1 42.7,42.4 A0.8,0.8 0 0 1 43.5,41.6 Z" />
+        <!-- 펜 끝 캡 (짙은 남색) -->
+        <path
+            android:fillColor="#1E3A6E"
+            android:pathData="M73,40 L74.7,40 A4,4 0 0 1 78.7,44 A4,4 0 0 1 74.7,48 L73,48 A4,4 0 0 1 69,44 A4,4 0 0 1 73,40 Z" />
+    </group>
+
+    <!-- 3) 자물쇠 (노트 오른쪽 아래 모서리에 겹침) -->
+    <!-- 고리 남색 테두리 -->
+    <path
+        android:strokeColor="#14223D"
+        android:strokeWidth="9"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M64,63 L64,57 A6,6 0 0 1 76,57 L76,63" />
+    <!-- 고리 금색 -->
+    <path
+        android:strokeColor="#F5B942"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M64,63 L64,57 A6,6 0 0 1 76,57 L76,63" />
+    <!-- 몸통 남색 테두리 -->
+    <path
+        android:fillColor="#14223D"
+        android:pathData="M63.5,61 L76.5,61 A7,7 0 0 1 83.5,68 L83.5,77 A7,7 0 0 1 76.5,84 L63.5,84 A7,7 0 0 1 56.5,77 L56.5,68 A7,7 0 0 1 63.5,61 Z" />
+    <!-- 몸통 금색 -->
+    <path
+        android:fillColor="#F5B942"
+        android:pathData="M63.5,63 L76.5,63 A5,5 0 0 1 81.5,68 L81.5,77 A5,5 0 0 1 76.5,82 L63.5,82 A5,5 0 0 1 58.5,77 L58.5,68 A5,5 0 0 1 63.5,63 Z" />
+    <!-- 윗면 하이라이트 -->
+    <path
+        android:fillColor="#FFD978"
+        android:pathData="M61.8,64.8 L78.2,64.8 A0.8,0.8 0 0 1 79,65.6 A0.8,0.8 0 0 1 78.2,66.4 L61.8,66.4 A0.8,0.8 0 0 1 61,65.6 A0.8,0.8 0 0 1 61.8,64.8 Z" />
     <!-- 열쇠 구멍 -->
     <path
-        android:fillColor="#1F6FEB"
-        android:pathData="M54,61 m-4.5,0 a4.5,4.5 0 1 1 9,0 a4.5,4.5 0 1 1 -9,0 Z" />
+        android:fillColor="#14223D"
+        android:pathData="M66.8,71 A3.2,3.2 0 1 1 73.2,71 A3.2,3.2 0 1 1 66.8,71 Z" />
     <path
-        android:fillColor="#1F6FEB"
-        android:pathData="M51.8,64 L56.2,64 L57.2,76 L50.8,76 Z" />
+        android:fillColor="#14223D"
+        android:pathData="M68.8,72 L71.2,72 L72.4,78.2 L67.6,78.2 Z" />
 </vector>

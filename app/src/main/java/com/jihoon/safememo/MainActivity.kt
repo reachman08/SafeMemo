@@ -44,6 +44,7 @@ import com.jihoon.safememo.core.ArchiveData
 import com.jihoon.safememo.core.ArchiveMerger
 import com.jihoon.safememo.core.ArchivePhoto
 import com.jihoon.safememo.core.BackupCrypto
+import com.jihoon.safememo.core.MemoLock
 import com.jihoon.safememo.core.MemoRecord
 import com.jihoon.safememo.core.PhotoRef
 import com.jihoon.safememo.core.PinHasher
@@ -96,6 +97,8 @@ class MainActivity : FragmentActivity() {
             var unlocked = false
             var pendingScreen: String? = null
             var skipAutoLock = 0
+            /** v1.1.0 빠른 확인(10분) 만료 시각 (절대 ms). 0 이면 비활성 — 메모리에만 유지된다 */
+            var quickUnlockedUntilMs = 0L
         }
 
         /** 무거운 암호화/파일 작업용 공용 워커 스레드 하나 (앱 전체 공유) */
@@ -129,6 +132,8 @@ class MainActivity : FragmentActivity() {
     private var listTagRow: LinearLayout? = null
     private var listTagScroll: HorizontalScrollView? = null
     private var listCountLabel: TextView? = null
+    private var listQuickPill: TextView? = null
+    private var quickTickRunnable: Runnable? = null
 
     // 편집 화면
     private class DraftPhoto(
@@ -150,7 +155,12 @@ class MainActivity : FragmentActivity() {
         var isSecret: Boolean,
         val photos: MutableList<DraftPhoto>,
         val originalPhotoIds: Set<String>,
-        val originalSignature: String
+        val originalSignature: String,
+        // v1.1.0 개별 메모 비밀번호 (저장 버튼을 눌러야 MemoRecord 로 반영된다)
+        var lockSalt: String? = null,
+        var lockHash: String? = null,
+        var lockIterations: Int = 0,
+        var lockHint: String? = null
     )
 
     private var draft: Draft? = null
@@ -159,6 +169,7 @@ class MainActivity : FragmentActivity() {
     private var editorTagsEt: EditText? = null
     private var editorPinSwitch: Switch? = null
     private var editorSecretSwitch: Switch? = null
+    private var editorLockValue: TextView? = null
     private var editorPhotosHeader: TextView? = null
     private var editorPhotosContainer: LinearLayout? = null
     private var editorSaveBtn: TextView? = null
@@ -238,6 +249,11 @@ class MainActivity : FragmentActivity() {
             Session.pendingScreen = null
             loadMemosAsync()
             if (target == SCREEN_SETTINGS) showSettings() else showList()
+        } else if (!prefs.appLockEnabled) {
+            // v1.1.0 기본값: 앱 전체 잠금 꺼짐 → 앱을 열면 목록이 바로 뜬다. 잠긴 메모만 열 때 확인한다.
+            Session.unlocked = true
+            loadMemosAsync()
+            showList()
         } else {
             val stored = PinHasher.decode(prefs.pinHash)
             if (stored == null) showPinSetup(1, null) else showLockScreen(autoBiometric = true)
@@ -246,6 +262,11 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // 앱 전체 잠금이 꺼져 있어도, 잠긴 메모를 열려다 앱을 떠난 경우 목록으로 돌려보낸다
+        if (Session.pendingScreen == SCREEN_LIST && Session.unlocked && currentScreen != SCREEN_LIST) {
+            Session.pendingScreen = null
+            showList()
+        }
         val action = onReturnFromInstallSettings
         onReturnFromInstallSettings = null
         if (action != null && AppUpdateManager.canInstallPackages(this)) {
@@ -269,7 +290,24 @@ class MainActivity : FragmentActivity() {
             Session.skipAutoLock--
             return
         }
-        if (Session.unlocked) lockNow()
+        // 화면을 떠나거나 화면이 꺼지면 빠른 확인(10분)은 즉시 해제한다
+        Session.quickUnlockedUntilMs = 0L
+        if (!Session.unlocked) return
+        if (prefs.appLockEnabled) {
+            lockNow()
+            return
+        }
+        // 앱 전체 잠금이 꺼져 있어도 잠긴 메모의 편집/사진 화면은 남겨 두지 않는다
+        val d = draft
+        if (d != null && isDraftLocked(d) && (currentScreen == SCREEN_EDITOR || currentScreen == SCREEN_VIEWER)) {
+            if (currentScreen == SCREEN_VIEWER) {
+                viewerToken++
+                recycleViewerBitmap()
+                viewerOnClose = null
+            }
+            discardDraft(d)
+            Session.pendingScreen = SCREEN_LIST
+        }
     }
 
     @Deprecated("Deprecated in Java")
@@ -280,7 +318,7 @@ class MainActivity : FragmentActivity() {
             SCREEN_SETTINGS -> showList()
             SCREEN_CHANGE_PIN -> showSettings()
             SCREEN_LIST -> {
-                lockNow()
+                if (prefs.appLockEnabled) lockNow()
                 @Suppress("DEPRECATION")
                 super.onBackPressed()
             }
@@ -406,15 +444,31 @@ class MainActivity : FragmentActivity() {
 
     // ---------------------------------------------------------------- lock
 
+    /** 빠른 확인(10분)이 아직 유효한가 — 메모리에만 유지되는 세션 시각으로 판단 */
+    private fun isQuickUnlocked(): Boolean =
+        MemoLock.isSessionActive(Session.quickUnlockedUntilMs, System.currentTimeMillis())
+
+    private fun activateQuickUnlock() {
+        Session.quickUnlockedUntilMs = MemoLock.newSessionUntil(System.currentTimeMillis())
+    }
+
+    private fun clearQuickUnlock() {
+        Session.quickUnlockedUntilMs = 0L
+    }
+
+    private fun isDraftLocked(d: Draft): Boolean = d.isSecret || !d.lockHash.isNullOrBlank()
+
     private fun lockNow() {
         if (!Session.unlocked) return
         Session.unlocked = false
+        clearQuickUnlock()
         // 저장하지 않은 새 사진 파일 정리
         draft?.let { d ->
             for (p in d.photos) if (p.isNew) safeDeletePhotoAsync(p.photoId)
         }
         draft = null
         editorTitleEt = null; editorBodyEt = null; editorTagsEt = null; editorPinSwitch = null; editorSecretSwitch = null
+        editorLockValue = null
         editorPhotosHeader = null; editorPhotosContainer = null; editorSaveBtn = null
         memos.clear()
         clearThumbCache()
@@ -440,6 +494,8 @@ class MainActivity : FragmentActivity() {
         if (Session.unlocked) return
         Session.unlocked = true
         failCount = 0
+        // 앱 잠금을 PIN·지문으로 풀면 10분 빠른 확인도 함께 시작된다
+        activateQuickUnlock()
         memos.clear()
         clearThumbCache()
         loadMemosAsync()
@@ -917,8 +973,9 @@ class MainActivity : FragmentActivity() {
     private fun showList() {
         currentScreen = SCREEN_LIST
         screenHost.removeAllViews()
-        listCardsHost = null; listTagRow = null; listTagScroll = null; listCountLabel = null
+        listCardsHost = null; listTagRow = null; listTagScroll = null; listCountLabel = null; listQuickPill = null
         editorTitleEt = null; editorBodyEt = null; editorTagsEt = null; editorPinSwitch = null; editorSecretSwitch = null
+        editorLockValue = null
         editorPhotosHeader = null; editorPhotosContainer = null; editorSaveBtn = null
 
         val root = FrameLayout(this).apply { setBackgroundColor(pal.bg) }
@@ -930,13 +987,34 @@ class MainActivity : FragmentActivity() {
             setPadding(dp(18), dp(10), dp(10), dp(4))
         }
         header.addView(tv(getString(R.string.app_name), 26f, pal.text, true), LinearLayout.LayoutParams(0, WRAP, 1f))
-        val lockBtn = iconBtn("🔒", getString(R.string.list_lock_button))
-        lockBtn.setOnClickListener { lockNow() }
-        header.addView(lockBtn, square(dp(46)))
+        if (prefs.appLockEnabled) {
+            val lockBtn = iconBtn("🔒", getString(R.string.list_lock_button))
+            lockBtn.setOnClickListener { lockNow() }
+            header.addView(lockBtn, square(dp(46)).also { it.marginStart = dp(2) })
+        }
         val setBtn = iconBtn("⚙", getString(R.string.list_settings_desc))
         setBtn.setOnClickListener { showSettings() }
-        header.addView(setBtn, square(dp(46)).also { it.marginStart = dp(6) })
+        header.addView(setBtn, square(dp(46)).also { it.marginStart = dp(4) })
         col.addView(header)
+
+        // 왼손잡이 배려: 빠른 확인/지금 잠그기 알약 버튼 — 화면 왼쪽 위, 왼손 엄지가 바로 닿는 자리
+        val quickRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(2), dp(16), dp(2))
+        }
+        val quickPill = TextView(this).apply {
+            textSize = 14.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(dp(13), dp(10), dp(13), dp(10))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onQuickPillClick() }
+        }
+        listQuickPill = quickPill
+        quickRow.addView(quickPill, lpWrap())
+        col.addView(quickRow)
 
         val search = EditText(this).apply {
             hint = getString(R.string.list_search_hint)
@@ -1022,8 +1100,8 @@ class MainActivity : FragmentActivity() {
         val host = listCardsHost ?: return
         host.removeAllViews()
 
-        // 비밀 메모의 태그는 목록 필터 칩에도 노출하지 않는다
-        val allTags = memos.filter { !it.isSecret }.flatMap { it.tags }.distinct().sorted()
+        // 잠긴 메모(비밀 메모·개별 비밀번호)의 태그는 목록 필터 칩에도 노출하지 않는다
+        val allTags = memos.filter { !it.isLocked }.flatMap { it.tags }.distinct().sorted()
         if (activeTag != null && activeTag !in allTags) activeTag = null
         val tagRow = listTagRow
         if (tagRow != null) {
@@ -1049,8 +1127,8 @@ class MainActivity : FragmentActivity() {
 
         val q = searchQuery.trim()
         val filtered = memos.filter { m ->
-            if (m.isSecret) {
-                // 비밀 메모: 제목으로만 검색되고 태그 필터는 적용하지 않음(내용 노출 방지)
+            if (m.isLocked) {
+                // 잠긴 메모: 제목으로만 검색되고 태그 필터는 적용하지 않음(내용 노출 방지)
                 q.isEmpty() || m.title.contains(q, true)
             } else {
                 (activeTag == null || activeTag in m.tags) &&
@@ -1059,7 +1137,19 @@ class MainActivity : FragmentActivity() {
             }
         }.sortedWith(compareByDescending<MemoRecord> { it.pinned }.thenByDescending { it.updatedAt })
 
-        listCountLabel?.text = if (memos.isEmpty()) "" else getString(R.string.list_count, filtered.size)
+        val now = System.currentTimeMillis()
+        val quickActive = MemoLock.isSessionActive(Session.quickUnlockedUntilMs, now)
+        listCountLabel?.text = when {
+            memos.isEmpty() -> ""
+            quickActive -> getString(
+                R.string.list_count_with_quick,
+                filtered.size,
+                MemoLock.sessionRemainingMinutes(Session.quickUnlockedUntilMs, now)
+            )
+            else -> getString(R.string.list_count, filtered.size)
+        }
+        updateQuickPill()
+        scheduleQuickTick(quickActive, now)
 
         if (filtered.isEmpty()) {
             val msg = if (memos.isEmpty() && q.isEmpty() && activeTag == null) {
@@ -1076,6 +1166,560 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private fun updateQuickPill() {
+        val pill = listQuickPill ?: return
+        if (isQuickUnlocked()) {
+            pill.text = getString(R.string.quick_lock_btn)
+            pill.setTextColor(pal.onAccent)
+            pill.background = rippleBg(rounded(pal.accent, 16f), rippleOnAccent())
+        } else {
+            pill.text = getString(R.string.quick_verify_btn)
+            pill.setTextColor(pal.accent)
+            pill.background = rippleBg(rounded(pal.surface2, 16f, pal.accent, 1.5f), pal.ripple)
+        }
+    }
+
+    /** 빠른 확인 남은 분 표시/만료를 갱신하도록 예약 */
+    private fun scheduleQuickTick(quickActive: Boolean, now: Long) {
+        quickTickRunnable?.let { main.removeCallbacks(it) }
+        quickTickRunnable = null
+        if (!quickActive) return
+        val delay = minOf(Session.quickUnlockedUntilMs - now + 150L, 30_000L).coerceAtLeast(150L)
+        val r = Runnable {
+            if (currentScreen == SCREEN_LIST && Session.unlocked) refreshList()
+        }
+        quickTickRunnable = r
+        main.postDelayed(r, delay)
+    }
+
+    private fun onQuickPillClick() {
+        if (isQuickUnlocked()) {
+            clearQuickUnlock()
+            if (prefs.appLockEnabled) {
+                lockNow()
+            } else {
+                showToast(R.string.quick_verify_locked_toast)
+                refreshList()
+            }
+            return
+        }
+        // 한 번 누르면: 지문/얼굴(켜져 있으면) → 없으면 앱 기본 PIN
+        if (prefs.biometricEnabled && BiometricHelper.canAuthenticate(this)) {
+            launchBiometric(
+                title = getString(R.string.biometric_unlock_title),
+                subtitle = getString(R.string.biometric_unlock_subtitle),
+                onSuccess = { quickUnlockGranted() },
+                onFailure = { showToast(R.string.biometric_failed) }
+            )
+            return
+        }
+        val stored = PinHasher.decode(prefs.pinHash)
+        if (stored != null) {
+            showMasterPinQuickDialog(stored)
+        } else {
+            val dlg = AlertDialog.Builder(this)
+                .setTitle(R.string.quick_verify_no_method_title)
+                .setMessage(R.string.quick_verify_no_method_msg)
+                .setPositiveButton(R.string.quick_verify_go_settings) { _, _ -> showSettings() }
+                .setNegativeButton(R.string.common_cancel, null)
+                .create()
+            dlg.show()
+            track(dlg)
+        }
+    }
+
+    private fun quickUnlockGranted() {
+        activateQuickUnlock()
+        showToast(R.string.quick_verify_unlocked_toast)
+        if (currentScreen == SCREEN_LIST) refreshList()
+    }
+
+    private fun showMasterPinQuickDialog(stored: PinHasher.StoredPin) {
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(8), dp(22), dp(4))
+        }
+        col.addView(
+            tv(getString(R.string.quick_verify_master_pin_desc), 14f, pal.textSecondary).apply { setLineSpacing(0f, 1.2f) },
+            lpMatch()
+        )
+        val pinEt = EditText(this).apply {
+            hint = getString(R.string.memo_unlock_master_hint)
+            setHintTextColor(pal.textTertiary)
+            setTextColor(pal.text)
+            textSize = 17f
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            background = rounded(pal.surface2, 12f, pal.border, 1f)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+        col.addView(pinEt, lpMatch().also { it.topMargin = dp(10) })
+        val dlg = AlertDialog.Builder(this)
+            .setTitle(R.string.quick_verify_master_pin_title)
+            .setView(col)
+            .setPositiveButton(R.string.key_confirm, null)
+            .setNegativeButton(R.string.common_cancel, null)
+            .create()
+        dlg.setOnShowListener {
+            val okBtn = dlg.getButton(AlertDialog.BUTTON_POSITIVE)
+            okBtn.setOnClickListener {
+                val pin = pinEt.text.toString()
+                if (pin.length !in 4..6) {
+                    pinEt.error = getString(R.string.pin_create_invalid)
+                    return@setOnClickListener
+                }
+                pinEt.error = null
+                okBtn.isEnabled = false
+                worker.execute {
+                    val ok = PinHasher.verify(pin, stored)
+                    main.post {
+                        okBtn.isEnabled = true
+                        if (ok) {
+                            try {
+                                dlg.dismiss()
+                            } catch (_: Throwable) {
+                            }
+                            quickUnlockGranted()
+                        } else {
+                            pinEt.error = getString(R.string.lock_wrong_pin)
+                            pinEt.setText("")
+                        }
+                    }
+                }
+            }
+        }
+        dlg.show()
+        track(dlg)
+    }
+
+    // ---------------------------------------------------------------- unlock helpers (v1.1.0)
+
+    /** 비밀번호 입력란 + 👁 보기/숨기기 버튼 한 줄 */
+    private fun buildPasswordRow(hintText: String, numeric: Boolean = false): Pair<LinearLayout, EditText> {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val et = EditText(this).apply {
+            hint = hintText
+            setHintTextColor(pal.textTertiary)
+            setTextColor(pal.text)
+            textSize = 17f
+            isSingleLine = true
+            background = rounded(pal.surface2, 12f, pal.border, 1f)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+        var hidden = true
+        lateinit var eye: TextView
+        fun applyType() {
+            val base = if (numeric) InputType.TYPE_CLASS_NUMBER else InputType.TYPE_CLASS_TEXT
+            val variation = if (hidden) {
+                if (numeric) InputType.TYPE_NUMBER_VARIATION_PASSWORD else InputType.TYPE_TEXT_VARIATION_PASSWORD
+            } else {
+                if (numeric) 0 else InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            }
+            val start = et.selectionStart
+            et.inputType = base or variation
+            try {
+                if (start >= 0) et.setSelection(start.coerceAtMost(et.text.length))
+            } catch (_: Throwable) {
+            }
+            eye.text = if (hidden) "👁" else "🙈"
+            eye.contentDescription = getString(if (hidden) R.string.memo_unlock_show_pw else R.string.memo_unlock_hide_pw)
+        }
+        eye = tv("👁", 17f, pal.textSecondary, false, Gravity.CENTER).apply {
+            background = rippleBg(rounded(pal.surface2, 12f, pal.border, 1f), pal.ripple)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                hidden = !hidden
+                applyType()
+            }
+        }
+        row.addView(et, LinearLayout.LayoutParams(0, WRAP, 1f))
+        row.addView(eye, LinearLayout.LayoutParams(dp(46), dp(46)).also { it.marginStart = dp(8) })
+        applyType()
+        return row to et
+    }
+
+    /**
+     * 잠긴 메모를 열기 전 확인 창 (또는 개별 비밀번호 변경/해제 전 본인 확인).
+     * - 개별 비밀번호가 있으면 그 비밀번호 · 👆 지문 바로 열기 · 앱 기본 PIN으로 열기 중 선택
+     * - 비밀 메모만 있으면 앱 기본 PIN 또는 👆 지문
+     * - ⏱ 10분간 해제 유지(기본 켜짐)를 선택하면 성공 후 10분 빠른 확인 세션을 켠다
+     */
+    private fun showMemoUnlockDialog(
+        m: MemoRecord,
+        allowMasterSwitch: Boolean,
+        titleRes: Int = if (m.hasIndividualLock) R.string.memo_unlock_title else R.string.memo_unlock_title_secret,
+        descOverrideRes: Int? = null,
+        onUnlocked: () -> Unit
+    ) {
+        val hasMemoPw = m.hasIndividualLock
+        val masterStored = PinHasher.decode(prefs.pinHash)
+        val canBio = prefs.biometricEnabled && BiometricHelper.canAuthenticate(this)
+        val inputPossible = hasMemoPw || masterStored != null
+
+        if (!inputPossible && !canBio) {
+            showAlertText(
+                getString(R.string.memo_unlock_title_secret),
+                getString(R.string.memo_unlock_secret_no_pin),
+                positiveRes = R.string.quick_verify_go_settings,
+                onPositive = { showSettings() }
+            )
+            return
+        }
+
+        var useMaster = !hasMemoPw
+        var keep10 = true
+        var bioTried = false
+
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(8), dp(22), dp(4))
+        }
+        val descView = tv("", 15f, pal.textSecondary).apply { setLineSpacing(0f, 1.2f) }
+        col.addView(descView, lpMatch())
+
+        val hintView = tv(getString(R.string.memo_unlock_hint_label, m.lockHint.orEmpty()), 14f, pal.accent, true)
+        col.addView(hintView, lpMatch().also { it.topMargin = dp(6) })
+
+        val pwRowPair = buildPasswordRow(getString(R.string.memo_unlock_password_hint))
+        val pwRow = pwRowPair.first
+        val pwEt = pwRowPair.second
+        col.addView(pwRow, lpMatch().also { it.topMargin = dp(12) })
+
+        // ⏱ 10분간 해제 유지 (왼쪽 정렬 칩, 기본 켜짐)
+        val keepChip = TextView(this).apply {
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            isClickable = true
+            isFocusable = true
+        }
+        fun renderKeepChip() {
+            keepChip.text = (if (keep10) "✓ " else "") + getString(R.string.memo_unlock_use_10min)
+            keepChip.setTextColor(if (keep10) pal.onAccent else pal.text)
+            keepChip.background = rippleBg(
+                rounded(if (keep10) pal.accent else pal.surface2, 14f, if (keep10) null else pal.border, 1f),
+                pal.ripple
+            )
+        }
+        keepChip.setOnClickListener {
+            keep10 = !keep10
+            renderKeepChip()
+        }
+        renderKeepChip()
+        col.addView(keepChip, lpWrap().also { it.topMargin = dp(12) })
+
+        // 👆 지문으로 바로 열기 — 큰 기본 버튼
+        val bioBtn = btn(
+            getString(R.string.memo_unlock_biometric_btn),
+            rippleBg(rounded(pal.accent, 16f), rippleOnAccent()),
+            pal.onAccent, 18f, 52
+        )
+        bioBtn.visibility = if (canBio) View.VISIBLE else View.GONE
+        col.addView(bioBtn, lpMatch(dp(52)).also { it.topMargin = dp(12) })
+
+        val switchModeBtn = btn(
+            "",
+            rippleBg(rounded(pal.surface2, 14f, pal.border, 1f), pal.ripple),
+            pal.text, 15f, 46
+        )
+        switchModeBtn.visibility = if (hasMemoPw && masterStored != null && allowMasterSwitch) View.VISIBLE else View.GONE
+        col.addView(switchModeBtn, lpMatch(dp(46)).also { it.topMargin = dp(8) })
+
+        val dlg = AlertDialog.Builder(this)
+            .setTitle(titleRes)
+            .setView(col)
+            .setPositiveButton(R.string.memo_unlock_open, null)
+            .setNegativeButton(R.string.common_cancel, null)
+            .create()
+
+        fun renderMode() {
+            if (!inputPossible) {
+                descView.text = getString(R.string.memo_unlock_no_master_hint)
+                pwRow.visibility = View.GONE
+                hintView.visibility = View.GONE
+                keepChip.visibility = View.GONE
+                return
+            }
+            descView.text = if (descOverrideRes != null) getString(descOverrideRes) else getString(if (useMaster) R.string.memo_unlock_desc_master else R.string.memo_unlock_desc_memo)
+            pwEt.hint = getString(if (useMaster) R.string.memo_unlock_master_hint else R.string.memo_unlock_password_hint)
+            hintView.visibility = if (!useMaster && !m.lockHint.isNullOrBlank()) View.VISIBLE else View.GONE
+            switchModeBtn.text = getString(if (useMaster) R.string.memo_unlock_memo_pw_btn else R.string.memo_unlock_master_btn)
+            pwEt.error = null
+        }
+        renderMode()
+
+        switchModeBtn.setOnClickListener {
+            useMaster = !useMaster
+            pwEt.setText("")
+            renderMode()
+        }
+
+        fun unlockSuccess() {
+            if (keep10) activateQuickUnlock()
+            try {
+                dlg.dismiss()
+            } catch (_: Throwable) {
+            }
+            onUnlocked()
+        }
+
+        fun launchBio() {
+            if (!canBio) return
+            launchBiometric(
+                title = getString(R.string.memo_unlock_biometric_title),
+                subtitle = getString(R.string.memo_unlock_biometric_subtitle),
+                onSuccess = { unlockSuccess() },
+                onFailure = { showToast(R.string.biometric_failed) }
+            )
+        }
+        bioBtn.setOnClickListener { launchBio() }
+
+        dlg.setOnShowListener {
+            val okBtn = dlg.getButton(AlertDialog.BUTTON_POSITIVE)
+            if (!inputPossible) {
+                okBtn.visibility = View.GONE
+            } else {
+                okBtn.setOnClickListener {
+                    val input = pwEt.text.toString()
+                    if (input.isEmpty()) {
+                        pwEt.error = getString(if (useMaster) R.string.lock_enter_pin else R.string.memo_unlock_wrong)
+                        return@setOnClickListener
+                    }
+                    pwEt.error = null
+                    okBtn.isEnabled = false
+                    val modeMaster = useMaster
+                    worker.execute {
+                        val ok = if (modeMaster) {
+                            masterStored != null && PinHasher.verify(input, masterStored)
+                        } else {
+                            MemoLock.verify(input, m.lockSalt, m.lockHash, m.lockIterations)
+                        }
+                        main.post {
+                            okBtn.isEnabled = true
+                            if (ok) {
+                                unlockSuccess()
+                            } else {
+                                pwEt.error = getString(if (modeMaster) R.string.lock_wrong_pin else R.string.memo_unlock_wrong)
+                                pwEt.setText("")
+                            }
+                        }
+                    }
+                }
+            }
+            // 생체 인증이 켜져 있으면 잠긴 메모를 열 때 지문 창을 자동으로 띄운다 (설정에서 끌 수 있음)
+            if (canBio && prefs.autoBiometricLockedMemo && !bioTried) {
+                bioTried = true
+                main.postDelayed({
+                    if (dlg.isShowing && !isFinishing) launchBio()
+                }, 350)
+            }
+        }
+        dlg.show()
+        track(dlg)
+    }
+
+    /** 앱 기본 PIN 만들기 (4~6자리) — 설정·편집 화면 어디서나 같은 대화상자 사용 */
+    private fun showCreateMasterPinDialog(onDone: (Boolean) -> Unit = {}) {
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(8), dp(22), dp(4))
+        }
+        col.addView(
+            tv(getString(R.string.pin_create_desc), 14f, pal.textSecondary).apply { setLineSpacing(0f, 1.2f) },
+            lpMatch()
+        )
+        val pw1 = backupPasswordEdit(getString(R.string.pin_create_new_hint)).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        }
+        val pw2 = backupPasswordEdit(getString(R.string.pin_create_confirm_hint)).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        }
+        col.addView(pw1, lpMatch().also { it.topMargin = dp(10) })
+        col.addView(pw2, lpMatch().also { it.topMargin = dp(8) })
+        val dlg = AlertDialog.Builder(this)
+            .setTitle(R.string.pin_create_title)
+            .setView(col)
+            .setPositiveButton(R.string.action_save, null)
+            .setNegativeButton(R.string.common_cancel, null)
+            .create()
+        dlg.setOnShowListener {
+            val okBtn = dlg.getButton(AlertDialog.BUTTON_POSITIVE)
+            okBtn.setOnClickListener {
+                val p1 = pw1.text.toString()
+                val p2 = pw2.text.toString()
+                when {
+                    !PinHasher.isValidPin(p1) -> {
+                        pw1.error = getString(R.string.pin_create_invalid)
+                        pw1.requestFocus()
+                    }
+                    p1 != p2 -> {
+                        pw2.error = getString(R.string.pin_create_mismatch)
+                        pw2.requestFocus()
+                    }
+                    else -> {
+                        okBtn.isEnabled = false
+                        worker.execute {
+                            val stored = PinHasher.create(p1, PinHasher.DEFAULT_ITERATIONS)
+                            val encoded = PinHasher.encode(stored)
+                            main.post {
+                                prefs.pinHash = encoded
+                                try {
+                                    dlg.dismiss()
+                                } catch (_: Throwable) {
+                                }
+                                showToast(R.string.pin_create_saved)
+                                onDone(true)
+                            }
+                        }
+                    }
+                }
+            }
+            dlg.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
+                try {
+                    dlg.dismiss()
+                } catch (_: Throwable) {
+                }
+                onDone(false)
+            }
+        }
+        dlg.setOnCancelListener { onDone(false) }
+        dlg.show()
+        track(dlg)
+    }
+
+    // ---------------------------------------------------------------- editor per-memo lock
+
+    private fun draftLockMemo(d: Draft): MemoRecord = MemoRecord(
+        id = d.id, title = "", body = "", tags = emptyList(), pinned = false, isSecret = false,
+        createdAt = 0, updatedAt = 0, photos = emptyList(),
+        lockSalt = d.lockSalt, lockHash = d.lockHash, lockIterations = d.lockIterations, lockHint = d.lockHint
+    )
+
+    private fun onEditorLockRowClick() {
+        val d = draft ?: return
+        collectEditorIntoDraft()
+        if (d.lockHash.isNullOrBlank()) {
+            showSetMemoPasswordDialog(d)
+        } else {
+            // 변경·해제 전에 현재 비밀번호 · 앱 기본 PIN · 지문 중 하나로 본인 확인
+            showMemoUnlockDialog(
+                draftLockMemo(d),
+                allowMasterSwitch = PinHasher.decode(prefs.pinHash) != null,
+                titleRes = R.string.editor_memo_lock_manage_title,
+                descOverrideRes = R.string.editor_memo_lock_verify_first
+            ) {
+                showMemoLockOptionsDialog(d)
+            }
+        }
+    }
+
+    private fun showMemoLockOptionsDialog(d: Draft) {
+        val items = arrayOf(
+            getString(R.string.editor_memo_lock_change),
+            getString(R.string.editor_memo_lock_remove)
+        )
+        val dlg = AlertDialog.Builder(this)
+            .setTitle(R.string.editor_memo_lock_manage_title)
+            .setItems(items) { _, which ->
+                if (which == 0) {
+                    showSetMemoPasswordDialog(d)
+                } else {
+                    d.lockSalt = null
+                    d.lockHash = null
+                    d.lockIterations = 0
+                    d.lockHint = null
+                    renderEditorLockRow()
+                    showToast(R.string.editor_memo_lock_removed)
+                }
+            }
+            .setNegativeButton(R.string.common_cancel, null)
+            .create()
+        dlg.show()
+        track(dlg)
+    }
+
+    private fun showSetMemoPasswordDialog(d: Draft) {
+        val isChange = !d.lockHash.isNullOrBlank()
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(8), dp(22), dp(4))
+        }
+        col.addView(
+            tv(getString(R.string.editor_memo_lock_set_desc), 14f, pal.textSecondary).apply { setLineSpacing(0f, 1.2f) },
+            lpMatch()
+        )
+        val pw1Pair = buildPasswordRow(getString(R.string.editor_memo_lock_new_hint))
+        val pw2Pair = buildPasswordRow(getString(R.string.editor_memo_lock_confirm_hint))
+        val pw1 = pw1Pair.second
+        val pw2 = pw2Pair.second
+        val hintEt = EditText(this).apply {
+            hint = getString(R.string.editor_memo_lock_hint_hint)
+            setHintTextColor(pal.textTertiary)
+            setTextColor(pal.text)
+            textSize = 16f
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT
+            background = rounded(pal.surface2, 12f, pal.border, 1f)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setText(d.lockHint ?: "")
+        }
+        col.addView(pw1Pair.first, lpMatch().also { it.topMargin = dp(12) })
+        col.addView(pw2Pair.first, lpMatch().also { it.topMargin = dp(8) })
+        col.addView(hintEt, lpMatch().also { it.topMargin = dp(8) })
+        val dlg = AlertDialog.Builder(this)
+            .setTitle(if (isChange) R.string.editor_memo_lock_change else R.string.editor_memo_lock_set_title)
+            .setView(col)
+            .setPositiveButton(R.string.action_save, null)
+            .setNegativeButton(R.string.common_cancel, null)
+            .create()
+        dlg.setOnShowListener {
+            val okBtn = dlg.getButton(AlertDialog.BUTTON_POSITIVE)
+            okBtn.setOnClickListener {
+                val p1 = pw1.text.toString()
+                val p2 = pw2.text.toString()
+                when {
+                    !MemoLock.isValidPassword(p1) -> {
+                        pw1.error = getString(R.string.editor_memo_lock_short)
+                        pw1.requestFocus()
+                    }
+                    p1 != p2 -> {
+                        pw2.error = getString(R.string.editor_memo_lock_mismatch)
+                        pw2.requestFocus()
+                    }
+                    else -> {
+                        okBtn.isEnabled = false
+                        val hint = hintEt.text.toString()
+                        worker.execute {
+                            val fields = MemoLock.create(p1, hint, MemoLock.DEFAULT_ITERATIONS)
+                            main.post {
+                                // 대화상자 도중 다른 화면으로 갔으면 버림
+                                d.lockSalt = fields.salt
+                                d.lockHash = fields.hash
+                                d.lockIterations = fields.iterations
+                                d.lockHint = fields.hint
+                                try {
+                                    dlg.dismiss()
+                                } catch (_: Throwable) {
+                                }
+                                if (currentScreen == SCREEN_EDITOR && draft === d) {
+                                    renderEditorLockRow()
+                                    showToast(R.string.editor_memo_lock_set_done)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        dlg.show()
+        track(dlg)
+    }
+
     private fun buildCard(m: MemoRecord): View {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1087,8 +1731,9 @@ class MainActivity : FragmentActivity() {
             setOnClickListener { openMemo(m) }
         }
 
-        // 썸네일: 비밀 메모면 어떤 사진도 목록에 보여 주지 않는다
-        if (!m.isSecret && m.photos.isNotEmpty()) {
+        // 썸네일: 잠긴 메모(비밀 메모 또는 개별 비밀번호)면 어떤 사진도 목록에 보여 주지 않는다
+        val locked = m.isLocked
+        if (!locked && m.photos.isNotEmpty()) {
             val iv = ImageView(this).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
                 background = rounded(pal.surface2, 12f)
@@ -1111,11 +1756,13 @@ class MainActivity : FragmentActivity() {
             ellipsize = TextUtils.TruncateAt.END
         }
         titleRow.addView(titleView, LinearLayout.LayoutParams(0, WRAP, 1f))
-        if (m.isSecret) {
-            // 비밀 메모: 제목 + 작은 자물쇠 아이콘만
+        if (locked) {
+            // 잠긴 메모: 제목 + 자물쇠/열쇠 아이콘만 (개별 비밀번호면 🔑, 비밀 메모만이면 🔒)
             titleRow.addView(
-                tv("🔒", 15f, pal.accent).apply {
-                    contentDescription = getString(R.string.editor_secret_checkbox)
+                tv(if (m.hasIndividualLock) "🔑" else "🔒", 16f, pal.accent).apply {
+                    contentDescription = getString(
+                        if (m.hasIndividualLock) R.string.editor_memo_lock_row else R.string.editor_secret_checkbox
+                    )
                     setPadding(dp(6), 0, dp(2), 0)
                 }
             )
@@ -1125,7 +1772,7 @@ class MainActivity : FragmentActivity() {
         }
         textCol.addView(titleRow, lpMatch())
 
-        if (!m.isSecret) {
+        if (!locked) {
             // 본문: 보통 굵기(400) 16sp + 넉넉한 줄 간격
             val previewText = if (m.body.isBlank()) getString(R.string.list_no_body) else m.body.replace('\n', ' ')
             val preview = tv(previewText, 16f, pal.textSecondary, false).apply {
@@ -1144,7 +1791,7 @@ class MainActivity : FragmentActivity() {
         }
         textCol.addView(savedView, lpMatch().also { it.topMargin = dp(5) })
 
-        if (!m.isSecret && (m.tags.isNotEmpty() || m.photos.isNotEmpty())) {
+        if (!locked && (m.tags.isNotEmpty() || m.photos.isNotEmpty())) {
             val meta = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             if (m.tags.isNotEmpty()) {
                 val tagText = tv(m.tags.joinToString(" ") { "#$it" }, 14f, pal.accent, true).apply {
@@ -1247,8 +1894,10 @@ class MainActivity : FragmentActivity() {
     // ---------------------------------------------------------------- editor
 
     private fun signature(
-        title: String, body: String, tagsText: String, pinned: Boolean, isSecret: Boolean, photoIds: List<String>
-    ): String = "$title\u0000$body\u0000$tagsText\u0000$pinned\u0000$isSecret\u0000${photoIds.joinToString(",")}"
+        title: String, body: String, tagsText: String, pinned: Boolean, isSecret: Boolean, photoIds: List<String>,
+        lockSalt: String? = null, lockHash: String? = null, lockIterations: Int = 0, lockHint: String? = null
+    ): String =
+        "$title\u0000$body\u0000$tagsText\u0000$pinned\u0000$isSecret\u0000${photoIds.joinToString(",")}\u0000$lockSalt\u0000$lockHash\u0000$lockIterations\u0000$lockHint"
 
     private fun openNewMemo() {
         val now = System.currentTimeMillis()
@@ -1266,6 +1915,17 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun openMemo(m: MemoRecord) {
+        // 잠긴 메모(개별 비밀번호 또는 비밀 메모)는 10분 빠른 확인 중이 아니면 먼저 확인한다
+        if (m.isLocked && !isQuickUnlocked()) {
+            showMemoUnlockDialog(m, allowMasterSwitch = m.hasIndividualLock && PinHasher.decode(prefs.pinHash) != null) {
+                openMemoUnlocked(m)
+            }
+            return
+        }
+        openMemoUnlocked(m)
+    }
+
+    private fun openMemoUnlocked(m: MemoRecord) {
         val tagsText = m.tags.joinToString(", ")
         val photos = m.photos.map { DraftPhoto(it.id, it.fileName, it.caption, false) }.toMutableList()
         draft = Draft(
@@ -1276,7 +1936,14 @@ class MainActivity : FragmentActivity() {
             title = m.title, body = m.body, tagsText = tagsText, pinned = m.pinned, isSecret = m.isSecret,
             photos = photos,
             originalPhotoIds = m.photoIds.toSet(),
-            originalSignature = signature(m.title, m.body, tagsText, m.pinned, m.isSecret, m.photoIds)
+            originalSignature = signature(
+                m.title, m.body, tagsText, m.pinned, m.isSecret, m.photoIds,
+                m.lockSalt, m.lockHash, m.lockIterations, m.lockHint
+            ),
+            lockSalt = m.lockSalt,
+            lockHash = m.lockHash,
+            lockIterations = m.lockIterations,
+            lockHint = m.lockHint
         )
         showEditor()
     }
@@ -1387,7 +2054,46 @@ class MainActivity : FragmentActivity() {
             isChecked = d.isSecret
             setPadding(dp(4), dp(6), dp(4), dp(6))
         }
+        secretSwitch.setOnCheckedChangeListener { sw, checked ->
+            // 앱 기본 PIN 없이 비밀 메모를 켜면 나중에 열 방법이 없으므로 그 자리에서 PIN 을 만들게 안내한다
+            if (checked && PinHasher.decode(prefs.pinHash) == null) {
+                sw.isChecked = false
+                val dlg = AlertDialog.Builder(this)
+                    .setTitle(R.string.editor_secret_need_pin_title)
+                    .setMessage(R.string.editor_secret_need_pin_msg)
+                    .setPositiveButton(R.string.editor_secret_need_pin_confirm) { _, _ ->
+                        showCreateMasterPinDialog { ok ->
+                            if (ok && currentScreen == SCREEN_EDITOR && draft != null) {
+                                editorSecretSwitch?.isChecked = true
+                            }
+                        }
+                    }
+                    .setNegativeButton(R.string.common_cancel, null)
+                    .create()
+                dlg.show()
+                track(dlg)
+            }
+        }
         content.addView(secretSwitch, lpMatch())
+
+        // v1.1.0: 이 메모만의 개별 비밀번호 설정/변경/해제 (왼쪽 정렬 행)
+        val lockRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rippleBg(rounded(pal.surface, 14f, pal.border, 1f), pal.ripple)
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onEditorLockRowClick() }
+        }
+        lockRow.addView(
+            tv(getString(R.string.editor_memo_lock_row), 16f, pal.text, true),
+            LinearLayout.LayoutParams(0, WRAP, 1f).also { it.marginEnd = dp(8) }
+        )
+        val lockValue = tv("", 15f, pal.accent, true).apply { setPadding(dp(4), 0, dp(8), 0) }
+        lockRow.addView(lockValue)
+        lockRow.addView(tv("›", 22f, pal.textTertiary))
+        content.addView(lockRow, lpMatch().also { it.topMargin = dp(8) })
 
         // 사진: 메모 본문 안에 인라인으로 사진 + 설명 입력란
         val photosHeader = tv("", 16f, pal.text, true)
@@ -1442,10 +2148,19 @@ class MainActivity : FragmentActivity() {
         editorTagsEt = tagsEt
         editorPinSwitch = pinSwitch
         editorSecretSwitch = secretSwitch
+        editorLockValue = lockValue
         editorPhotosHeader = photosHeader
         editorPhotosContainer = photosContainer
         editorSaveBtn = saveBtn
         renderEditorPhotos()
+        renderEditorLockRow()
+    }
+
+    private fun renderEditorLockRow() {
+        val d = draft ?: return
+        val has = !d.lockHash.isNullOrBlank()
+        editorLockValue?.text = getString(if (has) R.string.editor_memo_lock_on else R.string.editor_memo_lock_off)
+        editorLockValue?.setTextColor(if (has) pal.accent else pal.textTertiary)
     }
 
     private fun renderEditorPhotos() {
@@ -1536,7 +2251,10 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun hasEditorChanges(d: Draft): Boolean =
-        signature(d.title, d.body, d.tagsText, d.pinned, d.isSecret, d.photos.map { it.photoId }) != d.originalSignature
+        signature(
+            d.title, d.body, d.tagsText, d.pinned, d.isSecret, d.photos.map { it.photoId },
+            d.lockSalt, d.lockHash, d.lockIterations, d.lockHint
+        ) != d.originalSignature
 
     private fun parseTags(text: String): List<String> =
         text.split(',', '，', '、', ' ', '\n', '\t', ';')
@@ -1564,7 +2282,11 @@ class MainActivity : FragmentActivity() {
             isSecret = d.isSecret,
             createdAt = d.createdAt,
             updatedAt = System.currentTimeMillis(),
-            photos = d.photos.map { PhotoRef(it.photoId, it.fileName, it.caption.trim()) }
+            photos = d.photos.map { PhotoRef(it.photoId, it.fileName, it.caption.trim()) },
+            lockSalt = d.lockSalt,
+            lockHash = d.lockHash,
+            lockIterations = d.lockIterations,
+            lockHint = d.lockHint
         )
         val removedPhotos = d.originalPhotoIds - memo.photoIds.toSet()
         val draftId = d.id
@@ -1971,7 +2693,53 @@ class MainActivity : FragmentActivity() {
 
         // ---- 보안
         col.addView(sectionHeader(getString(R.string.settings_section_security)))
-        col.addView(rowButton(getString(R.string.settings_change_pin)) { showChangePinCurrent() })
+        val hasPin = PinHasher.decode(prefs.pinHash) != null
+        col.addView(
+            rowButton(
+                getString(if (hasPin) R.string.settings_change_pin else R.string.settings_master_pin_create),
+                if (hasPin) null else getString(R.string.settings_master_pin_none)
+            ) {
+                if (hasPin) showChangePinCurrent() else showCreateMasterPinDialog { showSettings() }
+            }
+        )
+
+        // v1.1.0: 앱 시작 시 전체 잠금 (기본 꺼짐 — 일반 메모는 바로 열림)
+        val appLockRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(pal.surface, 14f, pal.border, 1f)
+            setPadding(dp(16), dp(8), dp(12), dp(8))
+        }
+        val appLockCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        appLockCol.addView(tv(getString(R.string.settings_app_lock), 16f, pal.text, true), lpMatch())
+        appLockCol.addView(
+            tv(getString(R.string.settings_app_lock_desc), 13f, pal.textTertiary).apply { setLineSpacing(0f, 1.15f) },
+            lpMatch().also { it.topMargin = dp(2) }
+        )
+        appLockRow.addView(appLockCol, LinearLayout.LayoutParams(0, WRAP, 1f))
+        val appLockSwitch = Switch(this).apply { isChecked = prefs.appLockEnabled }
+        appLockSwitch.setOnCheckedChangeListener { _, checked ->
+            if (checked) {
+                if (PinHasher.decode(prefs.pinHash) == null) {
+                    // PIN 이 없으면 먼저 만들어야 전체 잠금을 켤 수 있다
+                    showCreateMasterPinDialog { ok ->
+                        if (ok) {
+                            prefs.appLockEnabled = true
+                            showToast(R.string.settings_app_lock_on_toast)
+                        }
+                        if (currentScreen == SCREEN_SETTINGS) showSettings()
+                    }
+                } else {
+                    prefs.appLockEnabled = true
+                    showToast(R.string.settings_app_lock_on_toast)
+                }
+            } else {
+                prefs.appLockEnabled = false
+                showToast(R.string.settings_app_lock_off_toast)
+            }
+        }
+        appLockRow.addView(appLockSwitch)
+        col.addView(appLockRow, lpMatch().also { it.topMargin = dp(8) })
 
         val bioAvailable = BiometricHelper.canAuthenticate(this)
         val bioRow = LinearLayout(this).apply {
@@ -2010,6 +2778,26 @@ class MainActivity : FragmentActivity() {
         }
         bioRow.addView(bioSwitch)
         col.addView(bioRow, lpMatch().also { it.topMargin = dp(8) })
+
+        // v1.1.0: 잠긴 메모를 열 때 지문 자동 확인 (생체 인증이 가능한 기기에서만)
+        if (bioAvailable) {
+            val autoBioRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = rounded(pal.surface, 14f, pal.border, 1f)
+                setPadding(dp(16), dp(8), dp(12), dp(8))
+            }
+            autoBioRow.addView(
+                tv(getString(R.string.settings_auto_biometric), 16f, pal.text).apply { setLineSpacing(0f, 1.1f) },
+                LinearLayout.LayoutParams(0, WRAP, 1f)
+            )
+            val autoBioSwitch = Switch(this).apply { isChecked = prefs.autoBiometricLockedMemo }
+            autoBioSwitch.setOnCheckedChangeListener { _, checked ->
+                prefs.autoBiometricLockedMemo = checked
+            }
+            autoBioRow.addView(autoBioSwitch)
+            col.addView(autoBioRow, lpMatch().also { it.topMargin = dp(8) })
+        }
 
         // ---- 화면
         col.addView(sectionHeader(getString(R.string.settings_section_display)))

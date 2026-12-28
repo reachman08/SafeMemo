@@ -2,9 +2,14 @@ package com.jihoon.safememo.core
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
+import java.nio.charset.StandardCharsets
 
 class ArchiveCodecTest {
 
@@ -178,5 +183,131 @@ class ArchiveCodecTest {
         val extra = memo2.copy(id = "33333333-3333-3333-3333-333333333333")
         val merged = ArchiveMerger.merge(listOf(memo1), listOf(extra, memo2))
         assertEquals(listOf(memo1.id, extra.id, memo2.id), merged.map { it.id })
+    }
+
+    // ---------- v1.1.0: 개별 메모 잠금 필드 ----------
+
+    private fun legacyWriteString(out: DataOutputStream, s: String) {
+        val b = s.toByteArray(StandardCharsets.UTF_8)
+        out.writeInt(b.size)
+        out.write(b)
+    }
+
+    /** v1.0.0 의 옛 직렬화 형식(잠금 필드 없음)을 테스트에서 직접 만들어 하위 호환을 증명한다 */
+    private fun legacyWriteMemo(out: DataOutputStream, m: MemoRecord) {
+        legacyWriteString(out, m.id)
+        legacyWriteString(out, m.title)
+        legacyWriteString(out, m.body)
+        out.writeInt(m.tags.size)
+        for (t in m.tags) legacyWriteString(out, t)
+        out.writeBoolean(m.pinned)
+        out.writeBoolean(m.isSecret)
+        out.writeLong(m.createdAt)
+        out.writeLong(m.updatedAt)
+        out.writeInt(m.photos.size)
+        for (p in m.photos) {
+            legacyWriteString(out, p.id)
+            legacyWriteString(out, p.fileName)
+            legacyWriteString(out, p.caption)
+        }
+    }
+
+    private fun legacyEncodeMemo(m: MemoRecord): ByteArray {
+        val baos = ByteArrayOutputStream()
+        DataOutputStream(baos).use { out ->
+            out.write("SMEMO1".toByteArray(StandardCharsets.US_ASCII))
+            legacyWriteMemo(out, m)
+        }
+        return baos.toByteArray()
+    }
+
+    private fun legacyEncodeArchive(memos: List<MemoRecord>, photos: List<ArchivePhoto>): ByteArray {
+        val baos = ByteArrayOutputStream()
+        DataOutputStream(baos).use { out ->
+            out.write("SMEMOAR1".toByteArray(StandardCharsets.US_ASCII))
+            out.writeInt(memos.size)
+            for (m in memos) legacyWriteMemo(out, m)
+            out.writeInt(photos.size)
+            for (p in photos) {
+                legacyWriteString(out, p.id)
+                legacyWriteString(out, p.fileName)
+                legacyWriteString(out, p.caption)
+                out.writeInt(p.bytes.size)
+                out.write(p.bytes)
+            }
+        }
+        return baos.toByteArray()
+    }
+
+    private fun lockedMemo() = memo1.copy(
+        isSecret = true,
+        lockSalt = "c2FsdDE2Ynl0ZXNzYWx0",
+        lockHash = "aGFzaDMyYnl0ZXNoYXNoMzJieXRlc2hhc2gzMg",
+        lockIterations = 120_000,
+        lockHint = "우리 집 강아지 이름"
+    )
+
+    @Test
+    fun memoCodec_roundTrip_lockFields() {
+        val memo = lockedMemo()
+        val decoded = ArchiveCodec.decodeMemo(ArchiveCodec.encodeMemo(memo))
+        assertEquals(memo, decoded)
+        assertEquals(memo.lockSalt, decoded.lockSalt)
+        assertEquals(memo.lockHash, decoded.lockHash)
+        assertEquals(120_000, decoded.lockIterations)
+        assertEquals("우리 집 강아지 이름", decoded.lockHint)
+        assertTrue(decoded.hasIndividualLock)
+    }
+
+    @Test
+    fun memoCodec_roundTrip_lockWithoutHint() {
+        val memo = lockedMemo().copy(lockHint = null)
+        val decoded = ArchiveCodec.decodeMemo(ArchiveCodec.encodeMemo(memo))
+        assertEquals(memo, decoded)
+        assertNull(decoded.lockHint)
+    }
+
+    @Test
+    fun memoCodec_legacyV1Bytes_stillDecodeWithNullLockFields() {
+        val decoded = ArchiveCodec.decodeMemo(legacyEncodeMemo(memo1))
+        assertEquals(memo1, decoded)
+        assertNull(decoded.lockSalt)
+        assertNull(decoded.lockHash)
+        assertEquals(0, decoded.lockIterations)
+        assertNull(decoded.lockHint)
+        assertFalse(decoded.hasIndividualLock)
+    }
+
+    @Test
+    fun archiveCodec_roundTrip_lockFieldsWithPhotos() {
+        val locked = lockedMemo()
+        val archive = ArchiveData(
+            listOf(locked, memo2),
+            listOf(ArchivePhoto("p1", "passport-front.jpg", "여권 앞면", byteArrayOf(9, 8, 7)))
+        )
+        val decoded = ArchiveCodec.decodeArchive(ArchiveCodec.encodeArchive(archive))
+        assertEquals(archive.memos, decoded.memos)
+        assertTrue(decoded.memos[0].hasIndividualLock)
+        assertEquals(120_000, decoded.memos[0].lockIterations)
+        assertEquals("우리 집 강아지 이름", decoded.memos[0].lockHint)
+        assertNull(decoded.memos[1].lockHash)
+        assertArrayEquals(byteArrayOf(9, 8, 7), decoded.photos[0].bytes)
+    }
+
+    @Test
+    fun archiveCodec_legacyV1Bytes_stillDecode() {
+        val photos = listOf(ArchivePhoto("p1", "a.jpg", "설명", byteArrayOf(1, 2, 3, 4)))
+        val legacy = legacyEncodeArchive(listOf(memo1, memo2), photos)
+        val decoded = ArchiveCodec.decodeArchive(legacy)
+        assertEquals(listOf(memo1, memo2), decoded.memos)
+        assertEquals(1, decoded.photos.size)
+        assertArrayEquals(byteArrayOf(1, 2, 3, 4), decoded.photos[0].bytes)
+        assertTrue(decoded.memos.all { it.lockHash == null && it.lockIterations == 0 })
+    }
+
+    @Test
+    fun memoCodec_invalidLockIterations_rejected() {
+        val bad = memo1.copy(lockSalt = "s", lockHash = "h", lockIterations = -5)
+        assertThrows(ArchiveFormatException::class.java) { ArchiveCodec.decodeMemo(ArchiveCodec.encodeMemo(bad)) }
     }
 }

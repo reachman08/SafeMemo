@@ -35,6 +35,23 @@ class AppPrefs(context: Context) {
             sp.edit().putString(KEY_LANG, value).apply()
         }
 
+    /**
+     * v1.1.0: 앱 시작 시 전체 잠금. 기본값 false → 업데이트 직후 일반 메모는 바로 열린다.
+     * 켜면 예전처럼 앱을 열 때마다 PIN/지문으로 먼저 잠금을 푼다.
+     */
+    var appLockEnabled: Boolean
+        get() = sp.getBoolean(KEY_APP_LOCK, false)
+        set(value) {
+            sp.edit().putBoolean(KEY_APP_LOCK, value).apply()
+        }
+
+    /** 잠긴 메모를 열 때 지문·얼굴 확인 창을 자동으로 띄울지 (기본 true) */
+    var autoBiometricLockedMemo: Boolean
+        get() = sp.getBoolean(KEY_AUTO_BIO_LOCKED, true)
+        set(value) {
+            sp.edit().putBoolean(KEY_AUTO_BIO_LOCKED, value).apply()
+        }
+
     companion object {
         const val PREF_FILE = "safememo_prefs"
         const val KEY_PIN = "pin_hash"
@@ -42,5 +59,7 @@ class AppPrefs(context: Context) {
         const val KEY_DARK = "dark_theme"
         const val KEY_LANG = "app_language"
         const val DEFAULT_LANG = "ko"
+        const val KEY_APP_LOCK = "app_lock_enabled"
+        const val KEY_AUTO_BIO_LOCKED = "auto_biometric_locked_memo"
     }
 }
