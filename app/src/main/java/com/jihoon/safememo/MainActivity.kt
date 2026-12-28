@@ -9,6 +9,7 @@ import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Outline
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
@@ -57,6 +58,7 @@ import com.jihoon.safememo.core.QuickGroups
 import com.jihoon.safememo.core.MemoCardPrivacy
 import com.jihoon.safememo.core.QuickPickMode
 import com.jihoon.safememo.core.ScreenshotPolicy
+import com.jihoon.safememo.core.ScrollToTopPolicy
 import com.jihoon.safememo.core.TagGroup
 import com.jihoon.safememo.core.TagGroups
 import com.jihoon.safememo.core.UpdateSecurity
@@ -153,6 +155,7 @@ class MainActivity : FragmentActivity() {
     private var listTagScroll: HorizontalScrollView? = null
     private var listCountLabel: TextView? = null
     private var listQuickPill: TextView? = null
+    private var listScroll: ScrollView? = null
     private var quickTickRunnable: Runnable? = null
 
     // v1.4.0: 길게 눌러 여러 개 선택 → 한 번에 그룹으로 묶기 (입력 없음)
@@ -213,6 +216,10 @@ class MainActivity : FragmentActivity() {
     private var editorPhotosHeader: TextView? = null
     private var editorPhotosContainer: LinearLayout? = null
     private var editorSaveBtn: TextView? = null
+    // v1.4.5: 제목 맨 위로 스크롤 — 편집기 스크롤뷰·내용 입력 여부·예약 토큰
+    private var editorScroll: TopGuardScrollView? = null
+    private var editorHadInsert = false
+    private var scrollTopToken = 0
 
     // 뷰어
     private class ViewerPhoto(val id: String, val caption: String)
@@ -1113,6 +1120,7 @@ class MainActivity : FragmentActivity() {
         clearModalPinState()
         screenHost.removeAllViews()
         listCardsHost = null; listTagRow = null; listTagScroll = null; listCountLabel = null; listQuickPill = null
+        listScroll = null
         listSelectionBar = null; listSelectionCount = null; listBundleBtn = null; listNewBtn = null
         listAddGroupBtn = null
         listSelectionHint = null
@@ -1221,6 +1229,7 @@ class MainActivity : FragmentActivity() {
         scroll.addView(cardsHost, ViewGroup.LayoutParams(MATCH, WRAP))
         col.addView(scroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
         listCardsHost = cardsHost
+        listScroll = scroll
 
         root.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
 
@@ -1301,6 +1310,8 @@ class MainActivity : FragmentActivity() {
 
         screenHost.addView(root)
         refreshList()
+        // v1.4.5: 목록으로 돌아오면(저장 후 포함) 항상 맨 위에서 시작한다
+        scroll.post { scroll.scrollTo(0, 0) }
     }
 
     private fun chip(text: String, active: Boolean, onClick: () -> Unit): TextView =
@@ -1404,6 +1415,43 @@ class MainActivity : FragmentActivity() {
             val capped = if (maxHeight > 0) View.MeasureSpec.makeMeasureSpec(maxHeight, View.MeasureSpec.AT_MOST)
             else heightMeasureSpec
             super.onMeasure(widthMeasureSpec, capped)
+        }
+    }
+
+    /**
+     * v1.4.5: 편집기 스크롤뷰 — 제목 맨 위(0, 0)로 되돌린 직후 잠깐 동안은
+     * EditText 커서·포커스가 화면을 다시 아래로 끌어내리지 못하게 막는다.
+     */
+    private class TopGuardScrollView(context: Context) : ScrollView(context) {
+        private var guardUntilMs = 0L
+
+        fun guardAutoScroll(durationMs: Long) {
+            guardUntilMs = SystemClock.uptimeMillis() + durationMs
+        }
+
+        private fun isGuarded(): Boolean = SystemClock.uptimeMillis() < guardUntilMs
+
+        override fun requestChildRectangleOnScreen(child: View, rectangle: Rect, immediate: Boolean): Boolean {
+            if (isGuarded()) return false
+            return super.requestChildRectangleOnScreen(child, rectangle, immediate)
+        }
+
+        override fun requestChildFocus(child: View?, focused: View?) {
+            // 포커스 기록·처리는 super 가 그대로 하고, 가드 중에는 맨 위를 지킨다
+            super.requestChildFocus(child, focused)
+            if (isGuarded()) scrollTo(0, 0)
+        }
+    }
+
+    /** v1.4.5: 글자 입력 메뉴의 붙여넣기(android.R.id.paste / pasteAsPlainText)를 감지하는 EditText */
+    private class PasteAwareEditText(context: Context) : EditText(context) {
+        var onPasteAction: (() -> Unit)? = null
+
+        override fun onTextContextMenuItem(id: Int): Boolean {
+            val isPaste = id == android.R.id.paste || id == android.R.id.pasteAsPlainText
+            val handled = super.onTextContextMenuItem(id)
+            if (isPaste && handled) onPasteAction?.invoke()
+            return handled
         }
     }
 
@@ -3349,11 +3397,57 @@ class MainActivity : FragmentActivity() {
         showEditor()
     }
 
+    /**
+     * v1.4.5: 편집기 스크롤을 제목 맨 위(0, 0)로 되돌린다.
+     * delayMs 뒤에 움직이고, 그 사이에 다시 불리면 마지막 예약만 실행된다.
+     */
+    private fun scheduleEditorScrollToTop(delayMs: Long = 0L, smooth: Boolean = true) {
+        val sc = editorScroll ?: return
+        val token = ++scrollTopToken
+        sc.guardAutoScroll(1200L)
+        val run = Runnable {
+            if (token != scrollTopToken) return@Runnable
+            if (currentScreen != SCREEN_EDITOR || editorScroll !== sc) return@Runnable
+            sc.guardAutoScroll(1200L)
+            if (smooth) sc.smoothScrollTo(0, 0) else sc.scrollTo(0, 0)
+        }
+        if (delayMs > 0L) main.postDelayed(run, delayMs) else main.post(run)
+    }
+
+    /**
+     * v1.4.5: 붙여넣기 메뉴와 큰 글자 삽입을 감지해 제목 맨 위로 스크롤한다.
+     * 손으로 한 글자씩 치는 입력은 건드리지 않는다 (ScrollToTopPolicy).
+     */
+    private fun installScrollToTopWatchers(et: PasteAwareEditText) {
+        et.onPasteAction = {
+            editorHadInsert = true
+            scheduleEditorScrollToTop(ScrollToTopPolicy.SETTLE_DELAY_MS)
+        }
+        et.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                if (count <= 0) return
+                editorHadInsert = true
+                val inserted = if (s != null && start >= 0 && start + count <= s.length) {
+                    s.subSequence(start, start + count)
+                } else null
+                if (ScrollToTopPolicy.shouldScrollOnInsert(inserted)) {
+                    scheduleEditorScrollToTop(ScrollToTopPolicy.SETTLE_DELAY_MS)
+                }
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+    }
+
     private fun showEditor() {
         val d = draft ?: run { showList(); return }
         currentScreen = SCREEN_EDITOR
         clearModalPinState()
         screenHost.removeAllViews()
+        // v1.4.5: 이전 편집기의 예약된 스크롤은 무효화하고, 열 때는 항상 제목 맨 위에서 시작한다
+        scrollTopToken++
+        editorScroll = null
+        editorHadInsert = false
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(pal.bg) }
 
@@ -3376,14 +3470,14 @@ class MainActivity : FragmentActivity() {
         }
         root.addView(header)
 
-        val scroll = ScrollView(this).apply { isFillViewport = true }
+        val scroll = TopGuardScrollView(this).apply { isFillViewport = true }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(4), dp(16), dp(16))
         }
 
         // 제목 입력: 22sp 굵게
-        val titleEt = EditText(this).apply {
+        val titleEt = PasteAwareEditText(this).apply {
             hint = getString(R.string.editor_title_hint)
             setHintTextColor(pal.textTertiary)
             setTextColor(pal.text)
@@ -3395,10 +3489,11 @@ class MainActivity : FragmentActivity() {
             setText(d.title)
             setSelection(text.length)
         }
+        installScrollToTopWatchers(titleEt)
         content.addView(titleEt, lpMatch())
 
         // 본문 입력: 보통 굵기(400) 16sp + 넉넉한 줄 간격
-        val bodyEt = EditText(this).apply {
+        val bodyEt = PasteAwareEditText(this).apply {
             hint = getString(R.string.editor_body_hint)
             setHintTextColor(pal.textTertiary)
             setTextColor(pal.text)
@@ -3411,9 +3506,10 @@ class MainActivity : FragmentActivity() {
             setLineSpacing(dp(6).toFloat(), 1.15f)
             setText(d.body)
         }
+        installScrollToTopWatchers(bodyEt)
         content.addView(bodyEt, lpMatch().also { it.topMargin = dp(10) })
 
-        val tagsEt = EditText(this).apply {
+        val tagsEt = PasteAwareEditText(this).apply {
             hint = getString(R.string.editor_tags_hint)
             setHintTextColor(pal.textTertiary)
             setTextColor(pal.text)
@@ -3424,6 +3520,7 @@ class MainActivity : FragmentActivity() {
             setPadding(dp(14), dp(12), dp(14), dp(12))
             setText(d.tagsText)
         }
+        installScrollToTopWatchers(tagsEt)
         content.addView(tagsEt, lpMatch().also { it.topMargin = dp(10) })
 
         // 만든 날 / 저장일 (YYYY-MM-DD HH:mm)
@@ -3552,8 +3649,58 @@ class MainActivity : FragmentActivity() {
         bottom.addView(cancelBtn, LinearLayout.LayoutParams(WRAP, dp(56)).also { it.marginStart = dp(10) })
         root.addView(bottom)
 
-        screenHost.addView(root)
+        // v1.4.5: 왼손잡이 배려 — 내려 읽다가도 왼쪽 아래 '↑ 맨 위' 알약 한 번으로 제목으로 복귀
+        val topPill = TextView(this).apply {
+            text = getString(R.string.editor_scroll_top_btn)
+            contentDescription = getString(R.string.editor_scroll_top_desc)
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(pal.accent)
+            gravity = Gravity.CENTER
+            background = rippleBg(rounded(pal.surface2, 18f, pal.accent, 1.5f), pal.ripple)
+            setPadding(dp(14), dp(9), dp(14), dp(9))
+            elevation = dp(6).toFloat()
+            isClickable = true
+            isFocusable = false // 포커스를 뺏지 않아 키보드·커서가 그대로 유지된다
+            visibility = View.GONE
+            setOnClickListener { scrollToEditorTop(smooth = true) }
+        }
+        scroll.setOnScrollChangeListener { _, _, scrollY, _, _ ->
+            val show = ScrollToTopPolicy.shouldShowQuickButton(
+                scrollY, dp(ScrollToTopPolicy.QUICK_BUTTON_THRESHOLD_DP)
+            )
+            val vis = if (show) View.VISIBLE else View.GONE
+            if (topPill.visibility != vis) topPill.visibility = vis
+        }
 
+        // 편집기를 FrameLayout 으로 감싸 '↑ 맨 위' 알약을 스크롤 위에 띄운다
+        val frame = FrameLayout(this).apply {
+            setBackgroundColor(pal.bg)
+            isFocusableInTouchMode = true
+        }
+        frame.addView(root, FrameLayout.LayoutParams(MATCH, MATCH))
+        frame.addView(topPill, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.START).also {
+            it.setMargins(dp(16), 0, 0, dp(92))
+        })
+
+        // v1.4.5: 키보드가 닫혔을 때 — 그 사이에 내용을 넣은 적이 있으면 제목 맨 위로
+        var imeWasVisible = false
+        frame.setOnApplyWindowInsetsListener { _, insets ->
+            val imeVisible = insets.isVisible(WindowInsets.Type.ime())
+            if (imeWasVisible && !imeVisible && currentScreen == SCREEN_EDITOR &&
+                ScrollToTopPolicy.shouldScrollOnKeyboardClose(editorHadInsert)
+            ) {
+                editorHadInsert = false
+                scheduleEditorScrollToTop(0L)
+            }
+            imeWasVisible = imeVisible
+            insets
+        }
+
+        screenHost.addView(frame)
+        frame.requestFocus()
+
+        editorScroll = scroll
         editorTitleEt = titleEt
         editorBodyEt = bodyEt
         editorTagsEt = tagsEt
@@ -3565,6 +3712,22 @@ class MainActivity : FragmentActivity() {
         editorSaveBtn = saveBtn
         renderEditorPhotos()
         renderEditorLockRow()
+
+        // v1.4.5: 편집기를 열면 항상 제목 맨 위(0, 0) — 본문 커서·자동 포커스가 아래로 끌어내리지 못하게 가드
+        scroll.guardAutoScroll(1200L)
+        scroll.post {
+            if (editorScroll !== scroll || currentScreen != SCREEN_EDITOR) return@post
+            scroll.guardAutoScroll(1200L)
+            scroll.scrollTo(0, 0)
+        }
+    }
+
+    /** v1.4.5: 편집기 스크롤을 제목 맨 위로 — 잠깐 가드해서 커서가 다시 아래로 끌어내리지 못하게 */
+    private fun scrollToEditorTop(smooth: Boolean) {
+        val sc = editorScroll ?: return
+        scrollTopToken++
+        sc.guardAutoScroll(1200L)
+        if (smooth) sc.smoothScrollTo(0, 0) else sc.scrollTo(0, 0)
     }
 
     private fun renderEditorLockRow() {
@@ -3606,7 +3769,7 @@ class MainActivity : FragmentActivity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
-            val captionEt = EditText(this).apply {
+            val captionEt = PasteAwareEditText(this).apply {
                 hint = getString(R.string.editor_photo_caption_hint)
                 setHintTextColor(pal.textTertiary)
                 setTextColor(pal.text)
@@ -3619,6 +3782,7 @@ class MainActivity : FragmentActivity() {
                 setText(photo.caption)
                 setSelection(text.length)
             }
+            installScrollToTopWatchers(captionEt)
             captionEt.addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
@@ -3684,6 +3848,9 @@ class MainActivity : FragmentActivity() {
             showToast(R.string.editor_empty_warning)
             return
         }
+        // v1.4.5: 저장을 누르면 편집기·목록 모두 제목 맨 위로 되돌린다
+        editorHadInsert = false
+        scrollToEditorTop(smooth = false)
         val memo = MemoRecord(
             id = d.id,
             title = title,
@@ -3719,6 +3886,7 @@ class MainActivity : FragmentActivity() {
                 val idx = memos.indexOfFirst { it.id == draftId }
                 if (idx >= 0) memos[idx] = memo else memos.add(memo)
                 draft = null
+                listScroll?.scrollTo(0, 0)
                 showToast(R.string.editor_saved)
                 showList()
             }

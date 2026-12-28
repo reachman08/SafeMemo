@@ -315,4 +315,7 @@
     <string name="group_tags_added_msg">「%1$s」グループにカテゴリ%2$d件追加しました</string>
     <string name="group_tags_already_in">そのカテゴリはすでにこのグループにあります。</string>
     <string name="quick_select_hint_one">1件から➕グループに追加で既存グループに入れられます。新規グループは2件から。</string>
+    <!-- v1.4.5: 内容の入力・貼り付け後にタイトル（一番上）へスクロール -->
+    <string name="editor_scroll_top_btn">↑ 一番上</string>
+    <string name="editor_scroll_top_desc">タイトル（一番上）へ移動</string>
 </resources>

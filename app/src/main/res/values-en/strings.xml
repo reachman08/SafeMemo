@@ -315,4 +315,7 @@
     <string name="group_tags_added_msg">Added %2$d categories to ‘%1$s’</string>
     <string name="group_tags_already_in">Those categories are already in this group.</string>
     <string name="quick_select_hint_one">From 1 item, use ➕ Add to group for an existing group. Bundling a new group needs 2+.</string>
+    <!-- v1.4.5: scroll back to the title at the top after adding or pasting content -->
+    <string name="editor_scroll_top_btn">↑ Top</string>
+    <string name="editor_scroll_top_desc">Go to the title at the top</string>
 </resources>
