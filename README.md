@@ -1,14 +1,15 @@
-# 비밀메모 (SecretMemo) v1.4.6
+# 비밀메모 (SecretMemo) v1.4.7
 
 광고·분석·추적 없이 이 휴대폰 안에서만 AES-256-GCM으로 암호화해 저장하는 오프라인 비밀 메모장입니다.
 텍스트 메모 + 사진 첨부 + 사진 설명(캡션)을 지원하고, 메모마다 개별 비밀번호를 걸거나
 4자리 PIN 키패드·지문/얼굴 인식으로 잠금을 풉니다.
 
 - 앱 이름: **비밀메모** (한국어) · **SecretMemo** (English) · **秘密メモ** (日本語)
-- 패키지: `com.jihoon.safememo` · 버전: `1.4.6` (versionCode 11) · minSdk 33 · targetSdk 35
-- 다운로드: [`releases/SecretMemo-v1.4.6.apk`](releases/SecretMemo-v1.4.6.apk)
-- 직접 링크: https://github.com/reachman08/SafeMemo/raw/main/releases/SecretMemo-v1.4.6.apk
+- 패키지: `com.jihoon.safememo` · 버전: `1.4.7` (versionCode 12) · minSdk 33 · targetSdk 35
+- 다운로드: [`releases/SecretMemo-v1.4.7.apk`](releases/SecretMemo-v1.4.7.apk) (`5,898,282` bytes · SHA-256 `4abe437eb91bffd0392c4346359858d71285783abeef750713d6a4a6b30e2d3d`)
+- 직접 링크: https://github.com/reachman08/SafeMemo/raw/main/releases/SecretMemo-v1.4.7.apk
 - 업데이트 정보: [`releases/update.json`](releases/update.json)
+- 제목 아이콘 목록(GitHub에서 추가): [`releases/icons.json`](releases/icons.json)
 - 앱 아이콘: 노트 + 펜 + 자물쇠/열쇠 (`mipmap-anydpi-v26` 적응형 + `mipmap-*` PNG)
 
 ## 설치 (Galaxy S25 Ultra)
@@ -27,6 +28,27 @@
 > 암호화된 메모가 그대로 유지됩니다.
 
 ## 주요 기능
+
+- 🗑 **목록에서 여러 메모 한 번에 삭제** (v1.4.7) — 사용자 요청: "그리고 전체 목록에서도 삭제 할 수 있게 만들어 항상 편의성을  생각해"
+  - **길게 눌러 고른 상태에서 왼쪽 아래 선택 막대의 빨간 전체 너비 `🗑 삭제` 버튼** — `전체`·`#태그` 필터·검색·📁 그룹 폴더 모두에서 똑같이 동작합니다
+  - **1개만 골라도 삭제 가능** (`그룹으로 묶기`는 2개부터). 카테고리 칩 선택(`SELECT_TAGS`) 중에는 `🗑 삭제` 버튼이 아예 보이지 않습니다
+  - **한 번 더 확인** — 대화상자에는 `선택한 메모 N개를 삭제할까요?` 와, 잠긴 메모(🔒 비밀 메모·🔑 개별 비밀번호)가 섞여 있으면 `잠긴 메모 M개 포함` 만 알려 줍니다. 본문·사진·사진 설명·숨은 태그는 절대 표시하지 않습니다
+  - **빨간 `삭제`를 한 번 누르면** 고른 메모와 첨부 암호화 사진(`vault.deleteMemo`·`vault.deletePhoto`)이 함께 지워지고, 선택 모드가 끝나며 목록·그룹 개수가 바로 갱신되고 `메모 N개 삭제됨` 토스트가 뜹니다. 고르지 않은 메모와 태그 그룹(폴더)은 그대로입니다
+  - 버튼을 3개 나란히 두면 좁은 폰에서 글자가 잘리므로 `N개 선택됨 · ✕ 취소` 줄과 `📁 그룹으로 묶기 · ➕ 그룹에 추가` 줄 **아래에** `🗑 삭제`를 둔 3줄 막대 구조(왼손 엄지가 닿는 왼쪽 아래 그대로)
+  - core `MemoDelete.plan(memos, selectedIds)` → `MemoDeletePlan(targetIds, deleteCount, lockedCount, photoIds, remaining)` + `MemoDeleteTest` 10개
+
+- 💬 **제목 옆 아이콘 선택** (v1.4.7) — 사용자 요청: "그리고 여러가지 아이콘을 제목옆에 넣을 수 있게 e-mail, internet, 등등"
+  - **편집기 제목 입력칸 왼쪽의 44×44 아이콘 칩** — 아이콘이 없으면 흐린 `+`, 있으면 그 이모지를 보여 줍니다. 누르면 4열 격자 아이콘 선택 창이 열립니다
+  - **기본 아이콘 32개** (메일·인터넷·비밀번호·신분증·휴대폰·PC·클라우드·카드·은행·돈·쇼핑·영수증·택배·메모·폴더·별·고정·하트·집·회사·비행기·자동차·병원·약·학교·음악·카메라·게임·전구·설정·체크) + 맨 위 **`없음`**(지우기). 하나를 누르면 **바로 적용되고 창이 닫힙니다**
+  - **아이콘을 바꾸면 편집기 변경 서명이 달라져** 저장하지 않고 나갈 때 `편집 취소` 확인이 뜨고, `저장`하면 메모와 함께 AES-256-GCM 암호문 안에 저장됩니다
+  - **목록 카드·그룹 폴더·그룹에 추가 체크리스트**에서 `memo.icon`이 있으면 큰 굵은 제목 **바로 옆**에 보입니다. 잠긴 메모(🔒/🔑)에서도 아이콘은 제목의 일부로 보이고 본문·사진·설명·숨은 태그는 계속 완전히 숨깁니다(`MemoCardPrivacy` 그대로)
+  - core `MemoIcons.CURATED`(32개)·`sanitize`(줄바꿈·제어문자·공백·양방향/제로폭 문자 제거, 8코드포인트 제한)·`isValid`·`display` + `MemoRecord.icon: String = ""`, 메모 파일 `SMEMO4`·백업 `SMEMOAR5`(v1.4.6까지의 `SMEMO3`·`SMEMOAR4` 및 그 이전 형식은 아이콘 `""`로 그대로 읽음) + `MemoIconTest` 15개
+
+- ↻ **GitHub으로 제목 아이콘 추가** (v1.4.7) — 사용자 요청: "Github에서 업데이트 할 때 추가할 수 있게 해주면"
+  - **`releases/icons.json`** (`{"version":1,"icons":[...]}`) — 내장 32개 + 새 아이콘 12개(`🇯🇵 🇰🇷 🛍️ 🍔 ☕ 🎧 📺 📅 🔔 🛡️ 🔗 ⚡`), 모두 44개
+  - **사용자가 직접 누를 때만 내려받습니다** — ① 설정의 `GitHub 업데이트 확인`을 누르면 앱 업데이트 확인과 함께 `icons.json`도 새로 고치고 `아이콘 N개 최신 상태` 또는 `아이콘 N개 · 새 아이콘 M개 추가됨`을 보여 줍니다 ② 아이콘 선택 창 오른쪽 위의 컴팩트 **`↻`** 버튼으로 아이콘을 고르는 그 자리에서 바로 받습니다. 앱 시작 시 자동 요청 없음, 보내는 것은 GET 뿐(메모·사진·PIN 등 아무것도 전송하지 않음)
+  - 받은 목록은 앱 전용 SharedPreferences(`remote_icons_json`)에 저장되고, 다음부터는 오프라인에서도 보입니다. 내장 32개는 항상 오프라인 기본값
+  - core `RemoteIcons.parse`(작은 JSON 파서 — 잘못된 이스케이프·제어문자·닫히지 않은 배열 거부)·`merge`(내장 먼저 + 검증·중복 제거, 전체 최대 200개)·`countNew`·`encode` + `UpdateSecurity.ICONS_URL`/`isAllowedIconsUrl`(고정 HTTPS 주소만) + `RemoteIconsTest` 13개·`UpdateSecurityTest` 2개
 
 - 🔝 **항상 보이는 `↑ 맨 위` 버튼** (v1.4.6) — 사용자 요청: "맨 위로 만들어 넣었지? 그 버튼이 어떤 작업을 하던 있어야 편한데 내용을 완료하고 저장 할 때만 있으면 어떻게 항상 저장하기 전에도 있어야 유용하게 사용한다"
   - **`↑ 맨 위` 알약이 편집기 상단 막대(`←` 바로 옆, 왼쪽)에 항상 보입니다** — 스크롤 위치 문턱(240dp)과 맨 위에서 자동 숨김을 없앴습니다
@@ -174,8 +196,8 @@
 ## 보안 구조
 
 - **마스터 키**: Android Keystore `safememo_master_key_v1` (AES-256-GCM, 랜덤 IV 필수). 키는 휴대폰 밖으로 나가지 않음
-- **메모 파일**: `files/vault/memos/<id>.enc` — 메모 직렬화(제목·본문·태그·고정·비밀 메모·만든 시각·저장 시각·사진 메타 `{id, fileName, caption}` + v1.1.0 잠금 메타 `lockSalt·lockHash·lockIterations·lockHint` + v1.2.0 형식 `lockDigits`)를 AES-256-GCM 암호화. AAD=`memo:<id>`
-  - 형식 매직: v1.3.0 백업 `SMEMOAR4`(사진 목록 뒤 카테고리 그룹 추가) · 메모 파일은 v1.2.0 `SMEMO3` 그대로 — v1.2.0 백업 `SMEMOAR3` · v1.1.0 `SMEMO2` / `SMEMOAR2` · v1.0.0 `SMEMO1` / `SMEMOAR1`도 그대로 읽음(옛 파일의 형식은 '모름', 그룹은 빈 목록으로 채움)
+- **메모 파일**: `files/vault/memos/<id>.enc` — 메모 직렬화(제목·본문·태그·고정·비밀 메모·만든 시각·저장 시각·사진 메타 `{id, fileName, caption}` + v1.1.0 잠금 메타 `lockSalt·lockHash·lockIterations·lockHint` + v1.2.0 형식 `lockDigits` + v1.4.7 제목 아이콘 `icon`)을 AES-256-GCM 암호화. AAD=`memo:<id>`
+  - 형식 매직: v1.4.7 메모 파일 `SMEMO4` · 백업 `SMEMOAR5`(잠금 형식 뒤에 정리된 아이콘 문자열 추가) — v1.3.0~v1.4.6 백업 `SMEMOAR4`(사진 목록 뒤 카테고리 그룹) · v1.2.0 `SMEMO3` / `SMEMOAR3` · v1.1.0 `SMEMO2` / `SMEMOAR2` · v1.0.0 `SMEMO1` / `SMEMOAR1`도 그대로 읽음(옛 파일의 아이콘은 `""`, 형식은 '모름', 그룹은 빈 목록으로 채움)
 - **카테고리 그룹 파일**(v1.3.0+): `files/vault/tag_groups.enc` — `TAGGRP1` 직렬화(그룹 `{id, name, tags[]}`)를 AES-256-GCM 암호화. AAD=`tag_groups`. 그룹 이름·카테고리 이름도 암호문으로만 저장
 - **개별 메모 비밀번호**: `PBKDF2WithHmacSHA256`, 16바이트 무작위 salt, 120,000회 → 32바이트 해시(Base64)만 저장. 보기/숨기기 `👁` 입력란, 최대 64자, 힌트는 빈 문자열 대신 null
 - **빠른 확인 세션**: 메모리에서만 유지되는 만료 시각(10분). 화면을 떠나기·지금 잠그기·만료 시 즉시 해제(디스크에 저장하지 않음)
@@ -190,6 +212,7 @@
   - 리다이렉트 후 최종 호스트도 허용 목록(`github.com`, `raw.githubusercontent.com`, `objects.githubusercontent.com`)만 허용
   - `update.json`의 SHA-256과 내려받은 APK 해시 대조(있을 때)
   - 설치 화면은 자체 최소 `FileProvider`(`content://com.jihoon.safememo.fileprovider/apk/update.apk`, 읽기 전용)로 전달
+  - v1.4.7: 제목 아이콘 목록도 같은 방식으로 `https://raw.githubusercontent.com/reachman08/SafeMemo/main/releases/icons.json` 한 주소만 허용(`UpdateSecurity.isAllowedIconsUrl`)하고, 사용자가 `GitHub 업데이트 확인` 또는 아이콘 선택 창 `↻`를 직접 눌렀을 때만 GET으로 받음. 받은 이모지 목록은 앱 전용 SharedPreferences(`remote_icons_json`)에만 저장(사용자 메모·사진·PIN 정보 없음)
 
 ## 서명
 
@@ -207,7 +230,7 @@ export GRADLE_USER_HOME=/workspace/.toolchain/gradle-home
 /workspace/.toolchain/gradle-8.10.2/bin/gradle testDebugUnitTest assembleDebug lintDebug
 ```
 
-- 단위 테스트 **233개** (JVM): AES-256-GCM 왕복/잘못된 키/변조·IV·태그·AAD 거부, PIN 해시/검증,
+- 단위 테스트 **273개** (JVM): AES-256-GCM 왕복/잘못된 키/변조·IV·태그·AAD 거부, PIN 해시/검증,
   백업 비밀번호 아카이브 왕복/변조 거부, 메모·사진 설명(캡션)·비밀 메모·시각 직렬화 왕복, 업데이트 URL 검증,
   v1.1.0 개별 메모 잠금(해시/검증/힌트 정규화·salt), 10분 빠른 확인 세션 만료/남은 분,
   v1.2.0 4자리 자동 제출 키패드 상태 머신(4번째 숫자 자동 제출·검증 중 입력 무시·틀림 후 초기화 재입력·입력→확인 흐름·
@@ -226,9 +249,12 @@ export GRADLE_USER_HOME=/workspace/.toolchain/gradle-home
   `MemoCardPrivacy`(잠긴 메모 카드는 제목·🔒/🔑만, 본문·사진·태그 숨김 — 그룹 필터에 나와도 마스킹 유지), `shouldActivateGroupFilter` 2개 이상이면 항상 켬),
   v1.4.4 기존 그룹에 추가(1개부터 추가 가능 문턱, 후보 메모 목록이 이미 그룹에 든 메모·대소문자 다른 태그를 빼고 그룹 없는 메모를 먼저 정렬, 대표 태그 부착·기존 태그 보존·선택 중복 제거, 잠긴/비밀 메모의 잠금 필드·`isSecret` 보존, 태그 없는 그룹은 정규화한 그룹 이름으로 대체·`ensurePrimaryTag`, 추가한 메모가 `전체`에서 사라지고 대상 그룹 안에 즉시 보임·다른 그룹과의 동시 소속 유지, 카테고리 합치기 중복 제거·다른 그룹 불변, 그룹별 메모 수),
   v1.4.5 제목 맨 위로 스크롤(`ScrollToTopPolicy`: 한 글자 손 타이핑·Enter 한 번은 스크롤 안 함, 20자 이상·줄바꿈 섞인 여러 글자 삽입은 스크롤, 붙여넣기 메뉴·저장·열기·키보드 닫기 트리거),
-  v1.4.6 항상 보이는 '↑ 맨 위' 버튼(`shouldShowTopButton(inEditor)`: 편집기 안이면 스크롤 위치와 상관없이 항상 true·편집기 밖 false, `shouldScrollOnTopButton()` 항상 true — 240dp 문턱 상수와 함수 제거)
+  v1.4.6 항상 보이는 '↑ 맨 위' 버튼(`shouldShowTopButton(inEditor)`: 편집기 안이면 스크롤 위치와 상관없이 항상 true·편집기 밖 false, `shouldScrollOnTopButton()` 항상 true — 240dp 문턱 상수와 함수 제거),
+  v1.4.7 목록 선택 삭제(`MemoDelete.plan`: 1개·여러 개 삭제·남는 메모 순서·인스턴스 보존, 비밀 메모·개별 비밀번호 잠금 개수만 세기, 모르는/오래된 ID 무시, 빈 선택·빈 목록, 지울 메모의 사진 ID만 중복 없이, 중복 선택/중복 메모 1회 처리),
+  제목 아이콘(`MemoIcons`: 기본 32개 비어 있지 않고 유일·모두 유효, 메일·인터넷·비밀번호·은행·쇼핑·업무·여행·건강·집 포함, sanitize가 제어문자·줄바꿈·공백·양방향/제로폭 제거·8코드포인트 제한·서로게이트 안전·변형 선택자 보존, `SMEMO4` 메모·`SMEMOAR5` 백업 왕복, 잠금 필드·사진·그룹 보존, 저장 시 위험 아이콘 정리, 옛 `SMEMO3` 메모·`SMEMOAR4` 백업은 아이콘 `""`로 읽고 그룹·잠금 정보 유지),
+  GitHub 아이콘 목록(`RemoteIcons`: 정상 JSON·`\uXXXX` 이스케이프 파싱, 빈 배열, 잘못된 항목·중복 거부, 망가진 JSON(제어문자·잘못된 이스케이프·짧은 `\u`·끝 쉼표·배열 아님·큰 파일) null, 내장 먼저 병합·전체 200개 제한, `countNew`, `encode`→`parse` 왕복과 특수문자 이스케이프, 저장소 `releases/icons.json` 검증, `UpdateSecurity.isAllowedIconsUrl` — 고정 HTTPS 주소만 허용)
 - 소스: `app/src/main/java/com/jihoon/safememo/` (UI·저장소·업데이트·`PinKeypadScreen.kt`), `.../core/` (순수 Kotlin 암호화/백업/잠금·키패드·빠른 묶기·스크린샷 정책 로직)
-- 문자열 리소스: `values`(한국어 기본) · `values-ko` · `values-en` · `values-ja` — 키 306개 동일 (v1.4.6은 기존 `editor_scroll_top_btn`·`editor_scroll_top_desc` 를 그대로 사용해 문자열 키 변동 없음)
+- 문자열 리소스: `values`(한국어 기본) · `values-ko` · `values-en` · `values-ja` — 키 321개 동일 (v1.4.7은 삭제 8개·아이콘 3개·GitHub 아이콘 새로고침 4개 추가, `settings_update_note` 갱신)
 
 ## 이번 빌드에서 실기기로 아직 확인하지 못한 부분
 
@@ -245,8 +271,15 @@ export GRADLE_USER_HOME=/workspace/.toolchain/gradle-home
 - Galaxy S25 Ultra에서 v1.4.4 그룹에 추가 UI(그룹 폴더 `+ 추가` 알약 → 빠른 선택 시트 → 체크리스트·왼쪽 `추가 (N)` 버튼, 선택 막대 `➕ 그룹에 추가`와 `📁 그룹으로 묶기` 두 버튼이 한 줄에 들어가는지, 폴더 선택 목록 `📁 이름 (개수)`, `이 그룹에 새 메모 작성`의 태그 미리 채움)의 실제 모습과 배치
 - Galaxy S25 Ultra에서 v1.4.5 스크롤 동작(긴 메모를 열자마자 제목 맨 위에서 시작하는지, 글자 입력 메뉴 붙여넣기·삼성 클립보드에서 여러 글자/줄바꿈 붙여넣기 후 약 0.1초 뒤 맨 위로 올라가는지, 한 글자 타이핑 중에는 화면이 튀지 않는지, 키보드를 닫았을 때 맨 위로 복귀하는지)의 실제 모습
 - Galaxy S25 Ultra에서 v1.4.6 상단 막대 `↑ 맨 위` 알약의 실제 배치·크기(다크/라이트 색 대비, 제목과 겹치지 않는지, 키보드가 열려 있을 때도 가려지지 않고 바로 눌리는지, 누른 뒤 제목 맨 위로 부드럽게 올라가며 쓰던 내용·커서·키보드가 그대로인지)의 실제 모습
+- Galaxy S25 Ultra에서 v1.4.7 기능의 실제 모습: ① 선택 막대의 빨간 `🗑 삭제` 버튼이 좁은 화면에서 잘리지 않는지·확인 창 개수/잠긴 메모 문구·삭제 뒤 목록과 그룹 개수 갱신·`메모 N개 삭제됨` 토스트·카테고리 칩 선택 중에는 보이지 않는지 ② 편집기 제목 왼쪽 44×44 아이콘 칩과 4열 아이콘 선택 창(32개+`없음`+`↻`)·목록 카드/그룹 폴더/그룹에 추가 체크리스트의 제목 옆 아이콘(잠긴 메모 포함) ③ `GitHub 업데이트 확인`의 아이콘 새로고침 문구와 아이콘 선택 창 `↻` 동작(실제 GitHub `releases/icons.json` 내려받기)
 
 ## 버전 기록
+
+- **v1.4.7** (versionCode 12) — 사용자 요청 3건을 한 번에: ① "그리고 전체 목록에서도 삭제 할 수 있게 만들어 항상 편의성을  생각해" ② "그리고 여러가지 아이콘을 제목옆에 넣을 수 있게 e-mail, internet, 등등" ③ "Github에서 업데이트 할 때 추가할 수 있게 해주면".
+  **목록 일괄 삭제**: 메모 카드를 길게 눌러 고른 상태(SELECT_MEMOS)에서 왼쪽 아래 선택 막대의 빨간 `🗑 삭제`(1개부터 활성화, 카테고리 칩 선택 중에는 숨김) → `선택한 메모 N개를 삭제할까요?` + 잠긴 메모가 있으면 `잠긴 메모 M개 포함`만 보여 주는 확인 창 → 빨간 `삭제` 한 번으로 메모와 첨부 암호화 사진을 기존 저장소 삭제 경로로 지우고 목록·그룹 개수를 바로 갱신, `메모 N개 삭제됨` 토스트. 고르지 않은 메모·태그 그룹은 그대로.
+  **제목 옆 아이콘**: 편집기 제목 입력칸 왼쪽 44×44 아이콘 칩 → 32개 기본 아이콘 + `없음` 4열 격자 선택 창(1탭 적용·닫힘·변경 감지). 목록 카드·그룹 폴더·그룹에 추가 체크리스트에서 제목 옆에 표시(잠긴 메모도 아이콘만 표시, 내용은 계속 숨김). `MemoRecord.icon` 추가, 메모 `SMEMO4`·백업 `SMEMOAR5`(옛 `SMEMO1~3`·`SMEMOAR1~4`는 아이콘 `""`로 100% 하위 호환), `MemoIcons.sanitize` 로 안전 정리.
+  **GitHub 아이콘 추가**: `releases/icons.json`(44개 = 내장 32 + 새 12) 생성, 설정 `GitHub 업데이트 확인`이 앱 업데이트와 함께 아이콘 목록도 새로 고치고 `아이콘 N개 최신 상태`/`아이콘 N개 · 새 아이콘 M개 추가됨` 표시, 아이콘 선택 창 `↻` 버튼으로 즉시 받기. 사용자가 직접 누를 때만 GET, 내장 32개는 항상 오프라인 기본값, 받은 목록은 검증·중복 제거 후 최대 200개.
+  core `MemoDelete`·`MemoIcons`·`RemoteIcons`·`UpdateSecurity.ICONS_URL` 추가, 단위 테스트 40개 추가(총 273개 통과), lint 0 errors, KO/EN/JA 문자열 15개 추가·1개 수정(4개 파일 동일 키 321개). 같은 키스토어로 서명해 덮어쓰기 업데이트 시 메모·사진·PIN·아이콘·키패드·그룹 유지
 
 - **v1.4.6** (versionCode 11) — 사용자 요청: "맨 위로 만들어 넣었지? 그 버튼이 어떤 작업을 하던 있어야 편한데 내용을 완료하고 저장 할 때만 있으면 어떻게 항상 저장하기 전에도 있어야 유용하게 사용한다".
   `↑ 맨 위` 알약을 편집기 **상단 막대(`←` 바로 옆, 왼쪽)**로 옮겨 스크롤 위치·키보드 상태·저장 전 여부와 상관없이 **항상** 보이게(포커스를 뺏지 않아 키보드·커서·편집 내용 유지, 누르면 `TopGuardScrollView` 가드와 함께 제목 맨 위로 부드럽게 복귀).

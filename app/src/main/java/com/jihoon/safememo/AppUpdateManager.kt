@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import com.jihoon.safememo.core.RemoteIcons
 import com.jihoon.safememo.core.UpdateSecurity
 import org.json.JSONObject
 import java.io.File
@@ -146,6 +147,63 @@ object AppUpdateManager {
                 }
             }
             main.post { callback(info, err) }
+        }.start()
+    }
+
+    /**
+     * v1.4.7: GitHub 의 제목 옆 아이콘 목록(releases/icons.json)을 내려받는다.
+     * 사용자가 설정의 'GitHub 업데이트 확인' 이나 아이콘 선택 창의 '↻' 를 직접 눌렀을 때만 호출한다.
+     * 보내는 것은 GET 요청뿐이며 메모·사진·PIN 등 어떤 사용자 데이터도 전송하지 않는다.
+     * 콜백은 메인 스레드로 전달된다: (정리된 원격 아이콘 목록, 오류 메시지).
+     */
+    fun fetchIcons(callback: (List<String>?, String?) -> Unit) {
+        val main = Handler(Looper.getMainLooper())
+        Thread {
+            var icons: List<String>? = null
+            var err: String? = null
+            var conn: HttpURLConnection? = null
+            try {
+                val url = UpdateSecurity.ICONS_URL
+                if (!UpdateSecurity.isAllowedIconsUrl(url)) {
+                    err = "insecure url"
+                } else {
+                    conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 8000
+                        readTimeout = 8000
+                        instanceFollowRedirects = true
+                        setRequestProperty("Accept", "application/json")
+                        setRequestProperty("User-Agent", USER_AGENT)
+                    }
+                    val code = conn.responseCode
+                    if (code != 200) {
+                        err = "HTTP $code"
+                    } else if (!UpdateSecurity.isAllowedFinalUrl(conn.url?.toString())) {
+                        err = "unexpected redirect"
+                    } else {
+                        val sb = StringBuilder()
+                        conn.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                            val buf = CharArray(4096)
+                            while (true) {
+                                val n = reader.read(buf)
+                                if (n <= 0) break
+                                sb.append(buf, 0, n)
+                                if (sb.length > RemoteIcons.MAX_JSON_CHARS) break
+                            }
+                        }
+                        val parsed = RemoteIcons.parse(sb.toString())
+                        if (parsed == null) err = "parse error" else icons = parsed
+                    }
+                }
+            } catch (e: Exception) {
+                err = e.javaClass.simpleName
+            } finally {
+                try {
+                    conn?.disconnect()
+                } catch (_: Throwable) {
+                }
+            }
+            main.post { callback(icons, err) }
         }.start()
     }
 

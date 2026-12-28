@@ -74,6 +74,17 @@ class AppPrefs(context: Context) {
             sp.edit().putBoolean(KEY_ALLOW_SCREENSHOTS, value).apply()
         }
 
+    /**
+     * v1.4.7: GitHub 에서 마지막으로 내려받은 제목 옆 아이콘 목록(releases/icons.json 원문).
+     * 이모지 글자 목록일 뿐 메모·사진·PIN 같은 사용자 비밀 정보는 전혀 들어가지 않는다.
+     * 사용자가 직접 누를 때만 새로 받고, 없거나 망가졌으면 내장 아이콘만 쓴다.
+     */
+    var remoteIconsJson: String?
+        get() = sp.getString(KEY_REMOTE_ICONS, null)
+        set(value) {
+            sp.edit().putString(KEY_REMOTE_ICONS, value).apply()
+        }
+
     companion object {
         const val PREF_FILE = "safememo_prefs"
         const val KEY_PIN = "pin_hash"
@@ -85,5 +96,6 @@ class AppPrefs(context: Context) {
         const val KEY_APP_LOCK = "app_lock_enabled"
         const val KEY_AUTO_BIO_LOCKED = "auto_biometric_locked_memo"
         const val KEY_ALLOW_SCREENSHOTS = "allow_screenshots"
+        const val KEY_REMOTE_ICONS = "remote_icons_json"
     }
 }

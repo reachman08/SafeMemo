@@ -451,7 +451,8 @@ class ArchiveCodecTest {
             groups
         )
         val bytes = ArchiveCodec.encodeArchive(archive)
-        assertEquals("SMEMOAR4", String(bytes, 0, 8, StandardCharsets.US_ASCII))
+        // v1.4.7 아카이브 매직은 SMEMOAR5 (v1.3.0~v1.4.6 은 SMEMOAR4)
+        assertEquals("SMEMOAR5", String(bytes, 0, 8, StandardCharsets.US_ASCII))
         val blob = BackupCrypto.encrypt(bytes, "backup-pw-v130".toCharArray(), 12_000)
         val decoded = ArchiveCodec.decodeArchive(BackupCrypto.decrypt(blob, "backup-pw-v130".toCharArray()))
         assertEquals(archive.memos, decoded.memos)

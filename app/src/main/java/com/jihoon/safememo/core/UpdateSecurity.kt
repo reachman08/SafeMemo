@@ -15,6 +15,9 @@ object UpdateSecurity {
     const val OWNER_REPO = "/reachman08/SafeMemo/"
     const val MANIFEST_URL =
         "https://raw.githubusercontent.com/reachman08/SafeMemo/main/releases/update.json"
+    /** v1.4.7: 제목 옆 아이콘 목록 — GitHub 에서 손으로 열 때만 가져오는 고정 HTTPS 주소 */
+    const val ICONS_URL =
+        "https://raw.githubusercontent.com/reachman08/SafeMemo/main/releases/icons.json"
 
     private val ALLOWED_APK_HOSTS = setOf("github.com", "raw.githubusercontent.com")
     private val ALLOWED_REDIRECT_HOSTS = setOf("github.com", "raw.githubusercontent.com", "objects.githubusercontent.com")
@@ -34,6 +37,17 @@ object UpdateSecurity {
             uri.userInfo == null &&
             (uri.port == -1 || uri.port == 443) &&
             uri.path == "/reachman08/SafeMemo/main/releases/update.json"
+    }
+
+    /** v1.4.7: 아이콘 목록 주소는 update.json 과 같은 저장소·같은 고정 경로만 허용한다 */
+    fun isAllowedIconsUrl(url: String?): Boolean {
+        if (url != ICONS_URL) return false
+        val uri = parse(url) ?: return false
+        return uri.scheme.equals("https", ignoreCase = true) &&
+            uri.host == "raw.githubusercontent.com" &&
+            uri.userInfo == null &&
+            (uri.port == -1 || uri.port == 443) &&
+            uri.path == "/reachman08/SafeMemo/main/releases/icons.json"
     }
 
     fun isAllowedApkUrl(url: String?): Boolean {

@@ -119,7 +119,7 @@
     <string name="settings_section_update">Update</string>
     <string name="settings_current_version">Current version v%1$s</string>
     <string name="settings_check_update">Check GitHub for updates</string>
-    <string name="settings_update_note">Updates are checked on GitHub only when you tap this button. No memos, PIN, or photos are ever sent.</string>
+    <string name="settings_update_note">Updates are checked on GitHub only when you tap this button. The same button also refreshes the title icon list. No memos, PIN, or photos are ever sent.</string>
     <string name="settings_section_about">About</string>
     <string name="settings_about_privacy">No ads, analytics, or tracking. Memos, tags, photos, and PIN never leave your phone. The INTERNET permission is used only for the manual \"Check GitHub for updates\" button on this screen and downloading the APK.</string>
     <string name="settings_about_encryption">Memos &amp; photos: AES-256-GCM (Android Keystore key) · PIN: PBKDF2-HMAC-SHA256 hash · Backup: AES-256-GCM (backup password)</string>
@@ -318,4 +318,21 @@
     <!-- v1.4.5: scroll back to the title at the top after adding or pasting content -->
     <string name="editor_scroll_top_btn">↑ Top</string>
     <string name="editor_scroll_top_desc">Go to the title at the top</string>
+    <!-- v1.4.7: batch delete from the list · icon next to the title -->
+    <string name="delete_selected_btn">🗑 Delete</string>
+    <string name="delete_selected_title">Delete selected memos</string>
+    <string name="delete_selected_message">Delete %1$d selected memos?</string>
+    <string name="delete_selected_locked">Includes %1$d locked memos</string>
+    <string name="delete_selected_warning">Attached photos will also be deleted. This cannot be undone.</string>
+    <string name="delete_selected_done">%1$d memos deleted</string>
+    <string name="delete_selected_failed">Could not delete: %1$s</string>
+    <string name="delete_selected_none">No memos to delete</string>
+    <string name="editor_icon_btn_desc">Choose a memo icon</string>
+    <string name="icon_picker_title">Icon next to the title</string>
+    <string name="icon_picker_none">None</string>
+    <!-- v1.4.7: refresh the icon list from GitHub -->
+    <string name="icons_refresh_btn_desc">Refresh icon list (GitHub)</string>
+    <string name="icons_refreshed_new">Icons: %1$d · %2$d new icons added</string>
+    <string name="icons_refreshed_up_to_date">Icons: %1$d · up to date</string>
+    <string name="icons_refresh_failed">Could not load the icon list: %1$s</string>
 </resources>

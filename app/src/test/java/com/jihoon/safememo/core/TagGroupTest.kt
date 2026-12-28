@@ -404,8 +404,8 @@ class TagGroupTest {
             tagGroups = groups
         )
         val bytes = ArchiveCodec.encodeArchive(archive)
-        // v1.3.0 아카이브 매직은 SMEMOAR4
-        assertEquals("SMEMOAR4", String(bytes, 0, 8, StandardCharsets.US_ASCII))
+        // v1.4.7 아카이브 매직은 SMEMOAR5 (v1.3.0~v1.4.6 은 SMEMOAR4)
+        assertEquals("SMEMOAR5", String(bytes, 0, 8, StandardCharsets.US_ASCII))
         val decoded = ArchiveCodec.decodeArchive(bytes)
         assertEquals(archive.memos, decoded.memos)
         assertEquals(groups, decoded.tagGroups)

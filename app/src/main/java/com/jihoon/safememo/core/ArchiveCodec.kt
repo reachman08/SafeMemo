@@ -27,6 +27,9 @@ class ArchiveFormatException(message: String) : Exception(message)
  * - v1.3.0 부터는 백업 아카이브만 "SMEMOAR4" 로 쓰고, 사진 목록 뒤에 카테고리 그룹 목록
  *   { id, name, tags[] } 을 덧붙인다. 메모 파일 형식은 v1.2.0("SMEMO3") 그대로다.
  *   v1.0.0~v1.2.0 백업(SMEMOAR1/2/3)은 그대로 읽고 그룹 목록은 빈 목록으로 채운다.
+ * - v1.4.7 부터는 메모 파일만 "SMEMO4", 백업 아카이브는 "SMEMOAR5" 로 쓰고,
+ *   메모마다 v1.2.0 형식(SMEMO3) 끝(잠금 형식 뒤)에 아이콘 문자열(MemoIcons.sanitize)을 덧붙인다.
+ *   v1.0.0~v1.4.6 파일/백업(SMEMO1~3 · SMEMOAR1~4)은 그대로 읽고 아이콘은 ""(없음)으로 채운다.
  * - 카테고리 그룹 저장 파일(vault/tag_groups.enc 평문)은 "TAGGRP1" 매직을 쓴다.
  *
  * 문자열은 [4바이트 길이][UTF-8 바이트] 로 저장해 길이 제한(65535)을 피한다.
@@ -35,10 +38,12 @@ object ArchiveCodec {
     private const val MEMO_MAGIC_V1 = "SMEMO1"
     private const val MEMO_MAGIC_V2 = "SMEMO2"
     private const val MEMO_MAGIC_V3 = "SMEMO3"
+    private const val MEMO_MAGIC_V4 = "SMEMO4"
     private const val ARCHIVE_MAGIC_V1 = "SMEMOAR1"
     private const val ARCHIVE_MAGIC_V2 = "SMEMOAR2"
     private const val ARCHIVE_MAGIC_V3 = "SMEMOAR3"
     private const val ARCHIVE_MAGIC_V4 = "SMEMOAR4"
+    private const val ARCHIVE_MAGIC_V5 = "SMEMOAR5"
     private const val TAG_GROUPS_MAGIC_V1 = "TAGGRP1"
     private const val MAX_STRING_BYTES = 16 * 1024 * 1024
     private const val MAX_PHOTO_BYTES = 128 * 1024 * 1024
@@ -126,7 +131,18 @@ object ArchiveCodec {
         out.writeInt(m.lockDigits)
     }
 
-    private fun readMemo(r: Reader, withLock: Boolean, withLockDigits: Boolean = false): MemoRecord {
+    /** v1.4.7: SMEMO4 — v1.2.0 형식(SMEMO3) 끝에 정리된 아이콘 문자열을 덧붙인다 */
+    private fun writeMemoV4(out: DataOutputStream, m: MemoRecord) {
+        writeMemoV3(out, m)
+        writeString(out, MemoIcons.sanitize(m.icon))
+    }
+
+    private fun readMemo(
+        r: Reader,
+        withLock: Boolean,
+        withLockDigits: Boolean = false,
+        withIcon: Boolean = false
+    ): MemoRecord {
         val id = r.readString()
         val title = r.readString()
         val body = r.readString()
@@ -171,13 +187,16 @@ object ArchiveCodec {
                 throw ArchiveFormatException("잠금 형식이 올바르지 않습니다")
             }
         }
+        // v1.4.7: SMEMO4/AR5 — 잠금 형식 뒤 아이콘. 옛 형식에는 없으므로 ""(아이콘 없음).
+        val icon = if (withIcon) MemoIcons.sanitize(r.readString()) else ""
         return MemoRecord(
             id, title, body, tags, pinned, isSecret, createdAt, updatedAt, photos,
             lockSalt = lockSalt,
             lockHash = lockHash,
             lockIterations = lockIterations,
             lockHint = lockHint,
-            lockDigits = lockDigits
+            lockDigits = lockDigits,
+            icon = icon
         )
     }
 
@@ -241,8 +260,8 @@ object ArchiveCodec {
     fun encodeMemo(memo: MemoRecord): ByteArray {
         val baos = ByteArrayOutputStream()
         DataOutputStream(baos).use { out ->
-            out.write(MEMO_MAGIC_V3.toByteArray(StandardCharsets.US_ASCII))
-            writeMemoV3(out, memo)
+            out.write(MEMO_MAGIC_V4.toByteArray(StandardCharsets.US_ASCII))
+            writeMemoV4(out, memo)
             out.flush()
         }
         return baos.toByteArray()
@@ -251,9 +270,14 @@ object ArchiveCodec {
     fun decodeMemo(bytes: ByteArray): MemoRecord {
         if (bytes.size < MEMO_MAGIC_V3.length) throw ArchiveFormatException("데이터가 잘렸거나 손상되었습니다")
         val r = Reader(bytes)
-        r.readMagic(MEMO_MAGIC_V1, MEMO_MAGIC_V2, MEMO_MAGIC_V3)
+        r.readMagic(MEMO_MAGIC_V1, MEMO_MAGIC_V2, MEMO_MAGIC_V3, MEMO_MAGIC_V4)
         val magic = String(bytes, 0, MEMO_MAGIC_V3.length, StandardCharsets.US_ASCII)
-        return readMemo(r, withLock = magic != MEMO_MAGIC_V1, withLockDigits = magic == MEMO_MAGIC_V3)
+        return readMemo(
+            r,
+            withLock = magic != MEMO_MAGIC_V1,
+            withLockDigits = magic == MEMO_MAGIC_V3 || magic == MEMO_MAGIC_V4,
+            withIcon = magic == MEMO_MAGIC_V4
+        )
     }
 
     // ---------- 백업 아카이브 ----------
@@ -261,9 +285,9 @@ object ArchiveCodec {
     fun encodeArchive(data: ArchiveData): ByteArray {
         val baos = ByteArrayOutputStream()
         DataOutputStream(baos).use { out ->
-            out.write(ARCHIVE_MAGIC_V4.toByteArray(StandardCharsets.US_ASCII))
+            out.write(ARCHIVE_MAGIC_V5.toByteArray(StandardCharsets.US_ASCII))
             out.writeInt(data.memos.size)
-            for (m in data.memos) writeMemoV3(out, m)
+            for (m in data.memos) writeMemoV4(out, m)
             out.writeInt(data.photos.size)
             for (p in data.photos) {
                 writeString(out, p.id)
@@ -285,13 +309,14 @@ object ArchiveCodec {
     fun decodeArchive(bytes: ByteArray): ArchiveData {
         if (bytes.size < ARCHIVE_MAGIC_V3.length) throw ArchiveFormatException("데이터가 잘렸거나 손상되었습니다")
         val r = Reader(bytes)
-        r.readMagic(ARCHIVE_MAGIC_V1, ARCHIVE_MAGIC_V2, ARCHIVE_MAGIC_V3, ARCHIVE_MAGIC_V4)
+        r.readMagic(ARCHIVE_MAGIC_V1, ARCHIVE_MAGIC_V2, ARCHIVE_MAGIC_V3, ARCHIVE_MAGIC_V4, ARCHIVE_MAGIC_V5)
         val magic = String(bytes, 0, ARCHIVE_MAGIC_V3.length, StandardCharsets.US_ASCII)
         val withLock = magic != ARCHIVE_MAGIC_V1
-        val withLockDigits = magic == ARCHIVE_MAGIC_V3 || magic == ARCHIVE_MAGIC_V4
+        val withLockDigits = magic == ARCHIVE_MAGIC_V3 || magic == ARCHIVE_MAGIC_V4 || magic == ARCHIVE_MAGIC_V5
+        val withIcon = magic == ARCHIVE_MAGIC_V5
         val memoCount = r.readIntChecked(MAX_ITEMS)
         val memos = ArrayList<MemoRecord>(minOf(memoCount, 256))
-        repeat(memoCount) { memos.add(readMemo(r, withLock, withLockDigits)) }
+        repeat(memoCount) { memos.add(readMemo(r, withLock, withLockDigits, withIcon)) }
         val photoCount = r.readIntChecked(MAX_ITEMS)
         val photos = ArrayList<ArchivePhoto>(minOf(photoCount, 256))
         repeat(photoCount) {
@@ -307,7 +332,7 @@ object ArchiveCodec {
             photos.add(ArchivePhoto(id, fileName, caption, b))
         }
         // v1.3.0+: 사진 목록 뒤 카테고리 그룹. 옛 백업(V1~V3)에는 없으므로 빈 목록.
-        val tagGroups = if (magic == ARCHIVE_MAGIC_V4) readGroups(r) else emptyList()
+        val tagGroups = if (magic == ARCHIVE_MAGIC_V4 || magic == ARCHIVE_MAGIC_V5) readGroups(r) else emptyList()
         return ArchiveData(memos, photos, tagGroups)
     }
 }

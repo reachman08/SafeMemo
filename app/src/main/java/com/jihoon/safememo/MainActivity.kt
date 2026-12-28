@@ -49,12 +49,16 @@ import com.jihoon.safememo.core.ArchiveData
 import com.jihoon.safememo.core.ArchiveMerger
 import com.jihoon.safememo.core.ArchivePhoto
 import com.jihoon.safememo.core.BackupCrypto
+import com.jihoon.safememo.core.MemoDelete
+import com.jihoon.safememo.core.MemoDeletePlan
+import com.jihoon.safememo.core.MemoIcons
 import com.jihoon.safememo.core.MemoLock
 import com.jihoon.safememo.core.MemoRecord
 import com.jihoon.safememo.core.PhotoRef
 import com.jihoon.safememo.core.PinHasher
 import com.jihoon.safememo.core.PinKeypad
 import com.jihoon.safememo.core.QuickGroups
+import com.jihoon.safememo.core.RemoteIcons
 import com.jihoon.safememo.core.MemoCardPrivacy
 import com.jihoon.safememo.core.QuickPickMode
 import com.jihoon.safememo.core.ScreenshotPolicy
@@ -171,6 +175,8 @@ class MainActivity : FragmentActivity() {
     private var listNewBtn: TextView? = null
     /** v1.4.4: 선택 모드에서 기존 그룹에 추가 (1개 이상 선택 + 그룹 1개 이상일 때만 보임) */
     private var listAddGroupBtn: TextView? = null
+    /** v1.4.7: 선택 막대 '🗑 삭제' — 메모 카드 선택 중에만 보인다 (카테고리 칩 선택 때는 숨김) */
+    private var listDeleteBtn: TextView? = null
     /** v1.4.1: 선택 모드 한 줄 안내 배너 ("묶을 항목 2개 이상을 눌러 선택하세요") */
     private var listSelectionHint: TextView? = null
     private var snackbarView: View? = null
@@ -203,7 +209,9 @@ class MainActivity : FragmentActivity() {
         var lockIterations: Int = 0,
         var lockHint: String? = null,
         // v1.2.0 비밀번호 형식 (PinKeypad.FORMAT_FOUR_DIGITS / FORMAT_LONG / FORMAT_UNKNOWN)
-        var lockDigits: Int = PinKeypad.FORMAT_UNKNOWN
+        var lockDigits: Int = PinKeypad.FORMAT_UNKNOWN,
+        // v1.4.7: 제목 옆 아이콘 (이모지 한 글자, 없으면 "")
+        var icon: String = ""
     )
 
     private var draft: Draft? = null
@@ -213,6 +221,8 @@ class MainActivity : FragmentActivity() {
     private var editorPinSwitch: Switch? = null
     private var editorSecretSwitch: Switch? = null
     private var editorLockValue: TextView? = null
+    /** v1.4.7: 제목 입력칸 왼쪽의 44×44 아이콘 칩 */
+    private var editorIconBtn: TextView? = null
     private var editorPhotosHeader: TextView? = null
     private var editorPhotosContainer: LinearLayout? = null
     private var editorSaveBtn: TextView? = null
@@ -246,6 +256,9 @@ class MainActivity : FragmentActivity() {
     private var pendingApkFile: File? = null
     private var updateCheckInProgress = false
     private var updateDownloadInProgress = false
+    /** v1.4.7: GitHub 에서 받아 둔 제목 옆 아이콘 (null = 아직 안 읽음, 빈 목록 = 받은 것 없음) */
+    private var remoteIcons: List<String>? = null
+    private var iconsRefreshInProgress = false
     private var onReturnFromInstallSettings: (() -> Unit)? = null
 
     // 다이얼로그/진행 표시
@@ -552,7 +565,7 @@ class MainActivity : FragmentActivity() {
         }
         draft = null
         editorTitleEt = null; editorBodyEt = null; editorTagsEt = null; editorPinSwitch = null; editorSecretSwitch = null
-        editorLockValue = null
+        editorLockValue = null; editorIconBtn = null
         editorPhotosHeader = null; editorPhotosContainer = null; editorSaveBtn = null
         memos.clear()
         tagGroups.clear()
@@ -1122,7 +1135,7 @@ class MainActivity : FragmentActivity() {
         listCardsHost = null; listTagRow = null; listTagScroll = null; listCountLabel = null; listQuickPill = null
         listScroll = null
         listSelectionBar = null; listSelectionCount = null; listBundleBtn = null; listNewBtn = null
-        listAddGroupBtn = null
+        listAddGroupBtn = null; listDeleteBtn = null
         listSelectionHint = null
         clearSelectionState()
         dismissSnackbar()
@@ -1130,7 +1143,7 @@ class MainActivity : FragmentActivity() {
         // (예전에는 보이지 않는 검색어가 남아 목록이 조용히 걸러져, 묶은 뒤 결과가 안 보이는 원인이 됐다)
         searchQuery = ""
         editorTitleEt = null; editorBodyEt = null; editorTagsEt = null; editorPinSwitch = null; editorSecretSwitch = null
-        editorLockValue = null
+        editorLockValue = null; editorIconBtn = null
         editorPhotosHeader = null; editorPhotosContainer = null; editorSaveBtn = null
 
         val root = FrameLayout(this).apply { setBackgroundColor(pal.bg) }
@@ -1269,6 +1282,20 @@ class MainActivity : FragmentActivity() {
             visibility = View.GONE
             setOnClickListener { onAddToGroupClick() }
         }
+        // v1.4.7: 선택한 메모를 목록에서 바로 삭제 — 왼손 엄지가 닿는 선택 막대 안, 빨간 전체 너비 버튼.
+        // 메모 카드를 고를 때(SELECT_MEMOS)만 보이고, 카테고리 칩 선택 중에는 절대 보이지 않는다.
+        // 버튼을 나란히 3개 두면 좁은 폰에서 글자가 잘리므로 '그룹으로 묶기 · 그룹에 추가' 아랫줄에 둔다.
+        val deleteBtn = btn(
+            getString(R.string.delete_selected_btn),
+            rippleBg(rounded(pal.chip, 14f, pal.border, 1f), pal.ripple),
+            pal.textTertiary, 16f, 46
+        ).apply {
+            setPadding(dp(12), 0, dp(12), 0)
+            visibility = View.GONE
+            isEnabled = false
+            isClickable = false
+            setOnClickListener { onDeleteSelectedClick() }
+        }
         val cancelBtn = tv(getString(R.string.quick_cancel_btn), 14f, pal.textSecondary, true, Gravity.CENTER).apply {
             background = rippleBg(rounded(pal.surface, 12f, pal.border, 1f), pal.ripple)
             setPadding(dp(12), dp(7), dp(12), dp(7))
@@ -1300,6 +1327,7 @@ class MainActivity : FragmentActivity() {
         }
         selBar.addView(selTopRow, lpMatch())
         selBar.addView(selRow, lpWrap().also { it.topMargin = dp(6) })
+        selBar.addView(deleteBtn, lpMatch().also { it.topMargin = dp(6) })
         root.addView(selBar, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.START).also {
             it.setMargins(dp(18), 0, dp(18), dp(22))
         })
@@ -1307,6 +1335,7 @@ class MainActivity : FragmentActivity() {
         listSelectionCount = selCount
         listBundleBtn = bundleBtn
         listAddGroupBtn = addGroupBtn
+        listDeleteBtn = deleteBtn
 
         screenHost.addView(root)
         refreshList()
@@ -1726,6 +1755,21 @@ class MainActivity : FragmentActivity() {
             b.isEnabled = canAddToGroup
             b.isClickable = canAddToGroup
         }
+        // v1.4.7: '🗑 삭제' — 메모 카드 선택 중에만 보이고, 1개 이상 고르면 빨간색으로 활성화.
+        // 카테고리 칩 선택(SELECT_TAGS)에서는 절대 보이지 않는다.
+        listDeleteBtn?.let { b ->
+            val showDelete = mode == SELECT_MEMOS
+            val canDelete = showDelete && count >= 1
+            b.visibility = if (showDelete) View.VISIBLE else View.GONE
+            b.isEnabled = canDelete
+            b.isClickable = canDelete
+            b.alpha = if (canDelete) 1f else 0.4f
+            b.background = rippleBg(
+                rounded(if (canDelete) pal.danger else pal.chip, 14f, if (canDelete) null else pal.border, 1f),
+                if (canDelete) rippleOnAccent() else pal.ripple
+            )
+            b.setTextColor(if (canDelete) pal.onAccent else pal.textTertiary)
+        }
         listBundleBtn?.let { b ->
             b.isEnabled = can
             b.isClickable = can
@@ -1750,6 +1794,88 @@ class MainActivity : FragmentActivity() {
         when (selectionMode) {
             SELECT_TAGS -> bundleSelectedTags()
             SELECT_MEMOS -> bundleSelectedMemos()
+        }
+    }
+
+    // ---------------------------------------------------------------- v1.4.7 목록에서 선택한 메모 삭제
+
+    /** v1.4.7: 선택 막대 '🗑 삭제' — 메모 카드를 고른 상태(SELECT_MEMOS)에서만 동작한다 */
+    private fun onDeleteSelectedClick() {
+        if (selectionMode != SELECT_MEMOS) return
+        val plan = MemoDelete.plan(memos, selectedMemoIds)
+        if (plan.isEmpty) {
+            showToast(R.string.delete_selected_none)
+            return
+        }
+        confirmDeleteSelected(plan)
+    }
+
+    /**
+     * v1.4.7: 한 번 더 확인하는 대화상자 — 개수와 (있으면) '잠긴 메모 M개 포함'만 알려 준다.
+     * 본문·사진·설명·숨은 태그는 절대 표시하지 않는다.
+     */
+    private fun confirmDeleteSelected(plan: MemoDeletePlan) {
+        val msg = buildString {
+            append(getString(R.string.delete_selected_message, plan.deleteCount))
+            if (plan.hasLocked) {
+                append("\n").append(getString(R.string.delete_selected_locked, plan.lockedCount))
+            }
+            append("\n").append(getString(R.string.delete_selected_warning))
+        }
+        val dlg = AlertDialog.Builder(this)
+            .setTitle(R.string.delete_selected_title)
+            .setMessage(msg)
+            .setPositiveButton(R.string.delete_dialog_confirm, null)
+            .setNegativeButton(R.string.common_cancel, null)
+            .create()
+        dlg.setOnShowListener {
+            val pos = dlg.getButton(AlertDialog.BUTTON_POSITIVE)
+            pos.setTextColor(pal.danger)
+            pos.setOnClickListener {
+                try {
+                    dlg.dismiss()
+                } catch (_: Throwable) {
+                }
+                deleteSelectedNow(plan)
+            }
+        }
+        dlg.show()
+        track(dlg)
+    }
+
+    /**
+     * v1.4.7: 고른 메모와 그 암호화 사진 파일을 저장소의 기존 삭제 경로(vault.deleteMemo/deletePhoto)로 지운다.
+     * 선택 모드를 바로 끝내고, 지운 뒤 목록·그룹 개수를 다시 그리며 '메모 N개 삭제됨'을 알린다.
+     * 고르지 않은 메모와 태그 그룹(폴더)은 그대로 둔다.
+     */
+    private fun deleteSelectedNow(plan: MemoDeletePlan) {
+        val ids = plan.targetIds.toList()
+        val photoIds = plan.photoIds.toList()
+        val count = plan.deleteCount
+        hapticConfirm()
+        clearSelectionState()
+        if (currentScreen == SCREEN_LIST) refreshList()
+        worker.execute {
+            var error: String? = null
+            try {
+                for (id in ids) vault.deleteMemo(id)
+                for (p in photoIds) vault.deletePhoto(p)
+            } catch (e: Throwable) {
+                error = e.message ?: e.javaClass.simpleName
+            }
+            main.post {
+                if (!Session.unlocked) return@post
+                val err = error
+                if (err != null) {
+                    if (currentScreen == SCREEN_LIST) refreshList()
+                    showAlertText(getString(R.string.delete_selected_failed, err))
+                    return@post
+                }
+                for (p in photoIds) thumbCache.remove(p)
+                memos.removeAll { ids.contains(it.id) }
+                if (currentScreen == SCREEN_LIST) refreshList()
+                showToast(getString(R.string.delete_selected_done, count))
+            }
         }
     }
 
@@ -1989,6 +2115,16 @@ class MainActivity : FragmentActivity() {
                 gravity = Gravity.CENTER_VERTICAL
             }
             val titleText = if (m.title.isBlank()) getString(R.string.list_no_title) else m.title
+            // v1.4.7: 제목 옆 아이콘 (잠긴 메모도 아이콘만은 제목과 함께 보이고 내용은 계속 숨김)
+            val itemIcon = MemoIcons.display(m.icon)
+            if (itemIcon.isNotEmpty()) {
+                titleRow.addView(
+                    tv(itemIcon, 17f, pal.text, false, Gravity.CENTER).apply {
+                        maxLines = 1
+                        setPadding(0, 0, dp(5), 0)
+                    }
+                )
+            }
             titleRow.addView(
                 tv(titleText, 17f, pal.text, true).apply {
                     maxLines = 1
@@ -2861,7 +2997,7 @@ class MainActivity : FragmentActivity() {
         id = d.id, title = "", body = "", tags = emptyList(), pinned = false, isSecret = false,
         createdAt = 0, updatedAt = 0, photos = emptyList(),
         lockSalt = d.lockSalt, lockHash = d.lockHash, lockIterations = d.lockIterations, lockHint = d.lockHint,
-        lockDigits = d.lockDigits
+        lockDigits = d.lockDigits, icon = d.icon
     )
 
     private fun onEditorLockRowClick() {
@@ -3173,6 +3309,17 @@ class MainActivity : FragmentActivity() {
         val titleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val titleText = if (m.title.isBlank()) getString(R.string.list_no_title) else m.title
 
+        // v1.4.7: 제목 바로 옆 아이콘 — 잠긴 메모에서도 아이콘은 제목의 일부로 보여 주고,
+        // 본문·사진·설명·숨은 태그는 계속 완전히 숨긴다 (MemoCardPrivacy 그대로)
+        val cardIcon = MemoIcons.display(m.icon)
+        if (cardIcon.isNotEmpty()) {
+            titleRow.addView(
+                tv(cardIcon, 20f, pal.text, false, Gravity.CENTER).apply {
+                    maxLines = 1
+                    setPadding(0, 0, dp(6), 0)
+                }
+            )
+        }
         // 제목: 조금 크고 굵게 (19sp bold)
         val titleView = tv(titleText, 19f, pal.text, true).apply {
             setTypeface(Typeface.DEFAULT_BOLD)
@@ -3329,9 +3476,9 @@ class MainActivity : FragmentActivity() {
     private fun signature(
         title: String, body: String, tagsText: String, pinned: Boolean, isSecret: Boolean, photoIds: List<String>,
         lockSalt: String? = null, lockHash: String? = null, lockIterations: Int = 0, lockHint: String? = null,
-        lockDigits: Int = PinKeypad.FORMAT_UNKNOWN
+        lockDigits: Int = PinKeypad.FORMAT_UNKNOWN, icon: String = ""
     ): String =
-        "$title\u0000$body\u0000$tagsText\u0000$pinned\u0000$isSecret\u0000${photoIds.joinToString(",")}\u0000$lockSalt\u0000$lockHash\u0000$lockIterations\u0000$lockHint\u0000$lockDigits"
+        "$title\u0000$body\u0000$tagsText\u0000$pinned\u0000$isSecret\u0000${photoIds.joinToString(",")}\u0000$lockSalt\u0000$lockHash\u0000$lockIterations\u0000$lockHint\u0000$lockDigits\u0000$icon"
 
     private fun openNewMemo(prefillTags: List<String> = emptyList()) {
         clearSelectionState()
@@ -3386,13 +3533,14 @@ class MainActivity : FragmentActivity() {
             originalPhotoIds = m.photoIds.toSet(),
             originalSignature = signature(
                 m.title, m.body, tagsText, m.pinned, m.isSecret, m.photoIds,
-                m.lockSalt, m.lockHash, m.lockIterations, m.lockHint, m.lockDigits
+                m.lockSalt, m.lockHash, m.lockIterations, m.lockHint, m.lockDigits, MemoIcons.sanitize(m.icon)
             ),
             lockSalt = m.lockSalt,
             lockHash = m.lockHash,
             lockIterations = m.lockIterations,
             lockHint = m.lockHint,
-            lockDigits = m.lockDigits
+            lockDigits = m.lockDigits,
+            icon = MemoIcons.sanitize(m.icon)
         )
         showEditor()
     }
@@ -3509,7 +3657,23 @@ class MainActivity : FragmentActivity() {
             setSelection(text.length)
         }
         installScrollToTopWatchers(titleEt)
-        content.addView(titleEt, lpMatch())
+        // v1.4.7: 제목 입력칸 왼쪽의 44×44 아이콘 칩 — 누르면 1탭 아이콘 선택 창이 열린다
+        val iconChip = TextView(this).apply {
+            textSize = 22f
+            gravity = Gravity.CENTER
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { showIconPicker() }
+        }
+        editorIconBtn = iconChip
+        renderEditorIcon()
+        val titleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        titleRow.addView(iconChip, LinearLayout.LayoutParams(dp(44), dp(44)))
+        titleRow.addView(titleEt, LinearLayout.LayoutParams(0, WRAP, 1f).also { it.marginStart = dp(8) })
+        content.addView(titleRow, lpMatch())
 
         // 본문 입력: 보통 굵기(400) 16sp + 넉넉한 줄 간격
         val bodyEt = PasteAwareEditText(this).apply {
@@ -3731,6 +3895,187 @@ class MainActivity : FragmentActivity() {
         editorLockValue?.setTextColor(if (has) pal.accent else pal.textTertiary)
     }
 
+    /** v1.4.7: 지금 고를 수 있는 아이콘 목록 — 내장 + GitHub 에서 받아 둔 아이콘 (오프라인에서도 내장은 항상 있음) */
+    private fun currentIconList(): List<String> {
+        if (remoteIcons == null) {
+            remoteIcons = RemoteIcons.parse(prefs.remoteIconsJson) ?: emptyList()
+        }
+        return RemoteIcons.merge(MemoIcons.CURATED, remoteIcons)
+    }
+
+    /**
+     * v1.4.7: GitHub 에서 받은 아이콘 목록을 기기에 저장하고 결과 문구를 돌려준다.
+     * '새 아이콘' 은 이전에 고를 수 있던 목록(내장 + 이전에 받아 둔 것)에 없던 아이콘 수.
+     */
+    private fun applyRemoteIcons(remote: List<String>): String {
+        if (remoteIcons == null) {
+            remoteIcons = RemoteIcons.parse(prefs.remoteIconsJson) ?: emptyList()
+        }
+        val before = RemoteIcons.merge(MemoIcons.CURATED, remoteIcons).toSet()
+        val merged = RemoteIcons.merge(MemoIcons.CURATED, remote)
+        val added = merged.count { it !in before }
+        remoteIcons = remote
+        prefs.remoteIconsJson = RemoteIcons.encode(remote)
+        return if (added > 0) getString(R.string.icons_refreshed_new, merged.size, added)
+        else getString(R.string.icons_refreshed_up_to_date, merged.size)
+    }
+
+    /** v1.4.7: 편집기 아이콘 칩 모양 — 아이콘이 있으면 진하게, 없으면 흐린 '+'(누르면 선택) */
+    private fun renderEditorIcon() {
+        val chip = editorIconBtn ?: return
+        val icon = MemoIcons.display(draft?.icon)
+        val desc = getString(R.string.editor_icon_btn_desc)
+        if (icon.isNotEmpty()) {
+            chip.text = icon
+            chip.setTextColor(pal.text)
+            chip.background = rippleBg(rounded(pal.surface2, 14f, pal.accent, 1.5f), pal.ripple)
+            chip.contentDescription = "$desc · $icon"
+        } else {
+            chip.text = "+"
+            chip.setTextColor(pal.textTertiary)
+            chip.background = rippleBg(rounded(pal.surface, 14f, pal.border, 1f), pal.ripple)
+            chip.contentDescription = desc
+        }
+    }
+
+    /**
+     * v1.4.7: 아이콘 선택 창 — 기본 아이콘 32개를 4열 격자로 보여 주고, 하나를 누르면 바로 적용하고 닫힌다.
+     * 맨 위 '없음'을 누르면 아이콘을 지운다. 아이콘을 바꾸면 편집기 서명이 달라져
+     * 저장하지 않고 나가려 할 때 '편집 취소' 확인이 뜨고, '저장'을 누르면 메모와 함께 암호화 저장된다.
+     */
+    private fun showIconPicker() {
+        val d = draft ?: return
+        val current = MemoIcons.display(d.icon)
+
+        // v1.4.7: 아이콘 목록 — 내장 32개 + GitHub 에서 받아 둔 아이콘 (오프라인에서도 내장은 항상 보인다)
+        val iconList = currentIconList()
+
+        fun applyIcon(next: String) {
+            collectEditorIntoDraft()
+            d.icon = MemoIcons.sanitize(next)
+            renderEditorIcon()
+            hapticConfirm()
+        }
+
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(6), dp(16), dp(4))
+        }
+        val dlgRef = arrayOfNulls<AlertDialog>(1)
+        val noneSelected = current.isEmpty()
+        val noneBtn = btn(
+            getString(R.string.icon_picker_none),
+            rippleBg(
+                rounded(if (noneSelected) pal.accent else pal.surface2, 12f, if (noneSelected) null else pal.border, 1f),
+                if (noneSelected) rippleOnAccent() else pal.ripple
+            ),
+            if (noneSelected) pal.onAccent else pal.text, 15f, 44
+        ).apply {
+            setPadding(dp(12), 0, dp(12), 0)
+            setOnClickListener {
+                applyIcon("")
+                try {
+                    dlgRef[0]?.dismiss()
+                } catch (_: Throwable) {
+                }
+            }
+        }
+        // v1.4.7: GitHub 아이콘 목록 새로고침 '↻' — 사용자가 직접 누를 때만 내려받는다 (보내는 것은 GET 뿐)
+        lateinit var refreshBtn: TextView
+        refreshBtn = tv("↻", 22f, pal.accent, true, Gravity.CENTER).apply {
+            contentDescription = getString(R.string.icons_refresh_btn_desc)
+            background = rippleBg(rounded(pal.surface2, 12f, pal.accent, 1.5f), pal.ripple)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                if (iconsRefreshInProgress) return@setOnClickListener
+                iconsRefreshInProgress = true
+                refreshBtn.isEnabled = false
+                refreshBtn.alpha = 0.5f
+                refreshBtn.text = "…"
+                AppUpdateManager.fetchIcons { remote, err ->
+                    iconsRefreshInProgress = false
+                    if (isFinishing) return@fetchIcons
+                    if (remote != null) {
+                        showToast(applyRemoteIcons(remote))
+                        try {
+                            dlgRef[0]?.dismiss()
+                        } catch (_: Throwable) {
+                        }
+                        if (currentScreen == SCREEN_EDITOR && draft === d) showIconPicker()
+                    } else {
+                        refreshBtn.isEnabled = true
+                        refreshBtn.alpha = 1f
+                        refreshBtn.text = "↻"
+                        showToast(getString(R.string.icons_refresh_failed, err ?: "error"))
+                    }
+                }
+            }
+        }
+        val pickerHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        pickerHeader.addView(noneBtn, LinearLayout.LayoutParams(0, dp(44), 1f))
+        pickerHeader.addView(refreshBtn, LinearLayout.LayoutParams(dp(44), dp(44)).also { it.marginStart = dp(6) })
+        col.addView(pickerHeader, lpMatch())
+
+        val icons = iconList
+        val columns = 4
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        var row: LinearLayout? = null
+        for ((i, icon) in icons.withIndex()) {
+            if (i % columns == 0) {
+                row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                grid.addView(row, lpMatch())
+            }
+            val selected = icon == current
+            val cell = TextView(this).apply {
+                text = icon
+                textSize = 24f
+                gravity = Gravity.CENTER
+                isClickable = true
+                isFocusable = true
+                background = rippleBg(
+                    rounded(if (selected) pal.accent else pal.surface2, 12f, if (selected) null else pal.border, 1f),
+                    if (selected) rippleOnAccent() else pal.ripple
+                )
+                setOnClickListener {
+                    applyIcon(icon)
+                    try {
+                        dlgRef[0]?.dismiss()
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+            row!!.addView(
+                cell,
+                LinearLayout.LayoutParams(0, dp(52), 1f).also { it.setMargins(dp(3), dp(3), dp(3), dp(3)) }
+            )
+        }
+        val remainder = icons.size % columns
+        if (row != null && remainder != 0) {
+            repeat(columns - remainder) {
+                row!!.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+            }
+        }
+        val scroll = MaxHeightScrollView(this).apply {
+            maxHeight = dp(360)
+            addView(grid, ViewGroup.LayoutParams(MATCH, WRAP))
+        }
+        col.addView(scroll, lpMatch().also { it.topMargin = dp(8) })
+
+        val dlg = AlertDialog.Builder(this)
+            .setTitle(R.string.icon_picker_title)
+            .setView(col)
+            .setNegativeButton(R.string.common_close, null)
+            .create()
+        dlgRef[0] = dlg
+        dlg.setOnDismissListener { shownDialogs.remove(dlg) }
+        dlg.show()
+        shownDialogs.add(dlg)
+    }
+
     private fun renderEditorPhotos() {
         val d = draft ?: return
         val container = editorPhotosContainer ?: return
@@ -3822,7 +4167,7 @@ class MainActivity : FragmentActivity() {
     private fun hasEditorChanges(d: Draft): Boolean =
         signature(
             d.title, d.body, d.tagsText, d.pinned, d.isSecret, d.photos.map { it.photoId },
-            d.lockSalt, d.lockHash, d.lockIterations, d.lockHint, d.lockDigits
+            d.lockSalt, d.lockHash, d.lockIterations, d.lockHint, d.lockDigits, d.icon
         ) != d.originalSignature
 
     private fun parseTags(text: String): List<String> =
@@ -3859,7 +4204,8 @@ class MainActivity : FragmentActivity() {
             lockHash = d.lockHash,
             lockIterations = d.lockIterations,
             lockHint = d.lockHint,
-            lockDigits = d.lockDigits
+            lockDigits = d.lockDigits,
+            icon = MemoIcons.sanitize(d.icon)
         )
         val removedPhotos = d.originalPhotoIds - memo.photoIds.toSet()
         val draftId = d.id
@@ -5198,20 +5544,31 @@ class MainActivity : FragmentActivity() {
         updateCheckInProgress = true
         showProgressDialog(getString(R.string.update_checking_title), getString(R.string.update_checking_message))
         AppUpdateManager.check { info, err ->
-            updateCheckInProgress = false
-            dismissProgressDialog()
-            if (info == null) {
-                showAlertText(getString(R.string.update_check_failed, err ?: "error"))
+            if (info != null && AppUpdateManager.isNewer(this, info)) {
+                // 새 버전이 있으면 바로 업데이트 창을 띄우고, 아이콘 목록은 뒤에서 조용히 새로 고친다
+                updateCheckInProgress = false
+                dismissProgressDialog()
+                AppUpdateManager.fetchIcons { remote, _ ->
+                    if (remote != null && !isFinishing) applyRemoteIcons(remote)
+                }
+                showUpdateAvailable(info)
                 return@check
             }
-            if (!AppUpdateManager.isNewer(this, info)) {
+            // v1.4.7: 업데이트 확인과 같은 버튼으로 GitHub 의 제목 옆 아이콘 목록(releases/icons.json)도 새로 고친다
+            AppUpdateManager.fetchIcons { remote, iconErr ->
+                updateCheckInProgress = false
+                dismissProgressDialog()
+                val iconLine = if (remote != null) applyRemoteIcons(remote)
+                else getString(R.string.icons_refresh_failed, iconErr ?: "error")
+                if (info == null) {
+                    showAlertText(getString(R.string.update_check_failed, err ?: "error"), iconLine)
+                    return@fetchIcons
+                }
                 showAlertText(
                     getString(R.string.update_up_to_date_title),
-                    getString(R.string.update_up_to_date_message, AppUpdateManager.currentVersionName(this))
+                    getString(R.string.update_up_to_date_message, AppUpdateManager.currentVersionName(this)) + "\n\n" + iconLine
                 )
-                return@check
             }
-            showUpdateAvailable(info)
         }
     }
 

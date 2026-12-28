@@ -40,7 +40,12 @@ data class MemoRecord(
      * PinKeypad.FORMAT_LONG(긴 암호·문자) / PinKeypad.FORMAT_UNKNOWN(v1.1.0 에서 만든 비밀번호, 모름).
      * 원문이 아니라 형식만 기록해 열 때 숫자 키패드와 문자 입력 중 알맞은 화면을 먼저 보여 준다.
      */
-    val lockDigits: Int = PinKeypad.FORMAT_UNKNOWN
+    val lockDigits: Int = PinKeypad.FORMAT_UNKNOWN,
+    /**
+     * v1.4.7: 제목 옆에 보여 주는 작은 아이콘(이모지 한 글자, 예: `📧`). 없으면 "".
+     * [MemoIcons.sanitize] 로 정리된 값만 저장한다(줄바꿈·제어문자·과도한 길이 거부).
+     */
+    val icon: String = ""
 ) {
     val photoIds: List<String> get() = photos.map { it.id }
 

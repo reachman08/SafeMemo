@@ -83,6 +83,29 @@ class UpdateSecurityTest {
         assertFalse(UpdateSecurity.isAllowedFinalUrl(null))
     }
 
+    // ---------- v1.4.7: GitHub 아이콘 목록 주소 ----------
+
+    @Test
+    fun iconsUrl_isExactAllowedUrl() {
+        assertEquals(
+            "https://raw.githubusercontent.com/reachman08/SafeMemo/main/releases/icons.json",
+            UpdateSecurity.ICONS_URL
+        )
+        assertTrue(UpdateSecurity.isAllowedIconsUrl(UpdateSecurity.ICONS_URL))
+    }
+
+    @Test
+    fun iconsUrl_rejectsEverythingElse() {
+        assertFalse(UpdateSecurity.isAllowedIconsUrl(null))
+        assertFalse(UpdateSecurity.isAllowedIconsUrl(""))
+        assertFalse(UpdateSecurity.isAllowedIconsUrl("http://raw.githubusercontent.com/reachman08/SafeMemo/main/releases/icons.json"))
+        assertFalse(UpdateSecurity.isAllowedIconsUrl("https://raw.githubusercontent.com/reachman08/OtherRepo/main/releases/icons.json"))
+        assertFalse(UpdateSecurity.isAllowedIconsUrl("https://evil.com/reachman08/SafeMemo/main/releases/icons.json"))
+        assertFalse(UpdateSecurity.isAllowedIconsUrl("https://raw.githubusercontent.com/reachman08/SafeMemo/main/releases/icons.json?x=1"))
+        assertFalse(UpdateSecurity.isAllowedIconsUrl("https://raw.githubusercontent.com/reachman08/SafeMemo/main/releases/update.json"))
+        assertFalse(UpdateSecurity.isAllowedIconsUrl("https://raw.githubusercontent.com.evil.com/reachman08/SafeMemo/main/releases/icons.json"))
+    }
+
     // ---------- v1.4.2: 인앱 업데이트 버전 비교 ----------
 
     @Test
