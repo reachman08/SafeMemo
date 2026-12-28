@@ -384,6 +384,64 @@ class TagGroupTest {
         assertEquals(listOf("D목록"), merged[2].tags)
     }
 
+    // ---------- 병합 (v1.5.5 중복 방지) ----------
+
+    @Test
+    fun merge_sameIdAndSameContent_isSkippedWithoutDuplicating() {
+        val existing = listOf(groupAC)
+        val sameAgain = TagGroup("group-ac", " 중요 ", listOf("A목록", "C목록"))
+        val merged = TagGroups.merge(existing, listOf(sameAgain))
+        assertEquals(existing, merged)
+    }
+
+    @Test
+    fun merge_differentIdSameNormalizedNameAndSortedTags_keepsExistingOnly() {
+        val existing = listOf(groupAC, TagGroup("g-keep", "남음", listOf("B목록")))
+        // 다른 ID 지만 이름·태그(순서·앞뒤 공백·'#'·대소문자 무시)가 같으면 중복으로 추가하지 않는다
+        val incoming = listOf(
+            TagGroup("g-copy", "  중요 ", listOf("c목록", "#A목록")),
+            TagGroup("g-new", "새 그룹", listOf("D목록"))
+        )
+        val merged = TagGroups.merge(existing, incoming)
+        assertEquals(listOf("group-ac", "g-keep", "g-new"), merged.map { it.id })
+        assertEquals("중요", merged[0].name)
+        assertEquals(listOf("A목록", "C목록"), merged[0].tags)
+    }
+
+    @Test
+    fun merge_sameNameDifferentTags_isKeptAsNewGroup() {
+        val existing = listOf(groupAC)
+        val incoming = listOf(TagGroup("g-other", "중요", listOf("A목록")))
+        val merged = TagGroups.merge(existing, incoming)
+        assertEquals(listOf("group-ac", "g-other"), merged.map { it.id })
+    }
+
+    @Test
+    fun merge_incomingDuplicateGroupsInsideBackup_addedOnce() {
+        val incoming = listOf(
+            TagGroup("g-1", "여행", listOf("B목록", "A목록")),
+            TagGroup("g-2", "여행", listOf("A목록", "B목록")),
+            GroupWithInvalidId
+        )
+        val merged = TagGroups.merge(emptyList(), incoming)
+        assertEquals(listOf("g-1"), merged.map { it.id })
+        assertEquals(listOf("B목록", "A목록"), merged[0].tags)
+    }
+
+    @Test
+    fun merge_preservesExistingGroupOrderAndTagsExactly() {
+        val existing = listOf(
+            TagGroup("g-b", "두번째", listOf("B목록", "A목록")),
+            TagGroup("g-a", "첫번째", listOf("C목록"))
+        )
+        val incoming = listOf(TagGroup("g-c", "세번째", listOf("D목록")))
+        val merged = TagGroups.merge(existing, incoming)
+        assertEquals(listOf("g-b", "g-a", "g-c"), merged.map { it.id })
+        assertEquals(listOf("B목록", "A목록"), merged[0].tags)
+    }
+
+    private val GroupWithInvalidId = TagGroup("bad id!", "무시", listOf("A목록"))
+
     // ---------- 아카이브/백업 왕복 ----------
 
     private fun sampleMemos() = listOf(
@@ -404,8 +462,8 @@ class TagGroupTest {
             tagGroups = groups
         )
         val bytes = ArchiveCodec.encodeArchive(archive)
-        // v1.4.7 아카이브 매직은 SMEMOAR5 (v1.3.0~v1.4.6 은 SMEMOAR4)
-        assertEquals("SMEMOAR5", String(bytes, 0, 8, StandardCharsets.US_ASCII))
+        // v1.5.5 아카이브 매직은 SMEMOAR6 (v1.4.7~v1.5.4 는 SMEMOAR5)
+        assertEquals("SMEMOAR6", String(bytes, 0, 8, StandardCharsets.US_ASCII))
         val decoded = ArchiveCodec.decodeArchive(bytes)
         assertEquals(archive.memos, decoded.memos)
         assertEquals(groups, decoded.tagGroups)

@@ -170,11 +170,23 @@ class ArchiveCodecTest {
     }
 
     @Test
-    fun merger_overwritesSameIdAndKeepsOthers() {
-        val newer = memo1.copy(title = "새 제목", updatedAt = 999L)
+    fun merger_sameIdWithNewerUpdate_replacesExisting() {
+        // v1.5.5: 같은 ID 는 백업 쪽 updatedAt 이 더 클 때만(더 최근에 수정된 내용일 때만) 바꾼다
+        val newer = memo1.copy(title = "새 제목", updatedAt = memo1.updatedAt + 1)
         val merged = ArchiveMerger.merge(listOf(memo1, memo2), listOf(newer))
         assertEquals(2, merged.size)
         assertEquals("새 제목", merged.first { it.id == memo1.id }.title)
+        assertEquals(memo2, merged.first { it.id == memo2.id })
+    }
+
+    @Test
+    fun merger_sameIdWithoutNewerUpdate_isSkippedAndKeepsExisting() {
+        // 같은 시각이거나 더 오래된 내용의 같은 ID 는 기존 메모를 덮어쓰지 않고 건너뛴다
+        val sameTime = memo1.copy(title = "같은 시각 제목")
+        val older = memo1.copy(title = "오래된 제목", updatedAt = memo1.updatedAt - 1)
+        val merged = ArchiveMerger.merge(listOf(memo1, memo2), listOf(sameTime, older))
+        assertEquals(2, merged.size)
+        assertEquals(memo1.title, merged.first { it.id == memo1.id }.title)
         assertEquals(memo2, merged.first { it.id == memo2.id })
     }
 
@@ -451,8 +463,8 @@ class ArchiveCodecTest {
             groups
         )
         val bytes = ArchiveCodec.encodeArchive(archive)
-        // v1.4.7 아카이브 매직은 SMEMOAR5 (v1.3.0~v1.4.6 은 SMEMOAR4)
-        assertEquals("SMEMOAR5", String(bytes, 0, 8, StandardCharsets.US_ASCII))
+        // v1.5.5 아카이브 매직은 SMEMOAR6 (v1.4.7~v1.5.4 는 SMEMOAR5)
+        assertEquals("SMEMOAR6", String(bytes, 0, 8, StandardCharsets.US_ASCII))
         val blob = BackupCrypto.encrypt(bytes, "backup-pw-v130".toCharArray(), 12_000)
         val decoded = ArchiveCodec.decodeArchive(BackupCrypto.decrypt(blob, "backup-pw-v130".toCharArray()))
         assertEquals(archive.memos, decoded.memos)

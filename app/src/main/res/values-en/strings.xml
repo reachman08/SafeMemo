@@ -144,11 +144,11 @@
     <string name="backup_import_progress_message">Opening the backup file with your password.</string>
     <string name="backup_import_wrong_password">Wrong password or corrupted backup file.</string>
     <string name="backup_import_confirm_title">Import backup</string>
-    <string name="backup_import_confirm_message">Import %1$d memos and %2$d photos. Any memo with the same ID will be overwritten by the backup.</string>
+    <string name="backup_import_confirm_message">Import %1$d memos and %2$d photos. Memos you already have are not added again; only the same memo with a newer edit is updated from the backup.</string>
     <string name="backup_restore">Restore</string>
     <string name="backup_restore_progress_title">Restoring backup…</string>
     <string name="backup_restore_progress_message">Re-encrypting memos and photos into this phone\'s vault.</string>
-    <string name="backup_import_success">Imported %1$d memos.</string>
+    <string name="backup_import_success">Import complete: %1$d new memos added, %2$d duplicates skipped</string>
     <string name="backup_import_failed">Backup import failed: %1$s</string>
     <string name="backup_import_empty">The backup file contains no memos.</string>
     <string name="backup_export_empty_title">Empty backup was not saved</string>
@@ -364,4 +364,20 @@
     <string name="list_drag_handle_desc">⠿ Drag to reorder</string>
     <string name="list_reorder_up_desc">Move up one</string>
     <string name="list_reorder_down_desc">Move down one</string>
+    <!-- v1.5.5: backup duplicate prevention · newer same-ID update · duplicate memo cleanup -->
+    <string name="backup_import_success_updated">Import complete: %1$d new memos added, %2$d updated memos applied, %3$d duplicates skipped</string>
+    <string name="backup_import_all_duplicates">No new memos. All %1$d are already saved, so they were skipped.</string>
+    <string name="settings_dedup_memos">🧹 Clean up duplicate memos</string>
+    <string name="dedup_scan_title">Checking for duplicate memos…</string>
+    <string name="dedup_scan_message">Comparing memos in the vault by content.</string>
+    <string name="dedup_none_title">Duplicate memo cleanup</string>
+    <string name="dedup_none">There are no duplicate memos.</string>
+    <string name="dedup_confirm_title">Clean up duplicate memos</string>
+    <string name="dedup_confirm_message">Remove %1$d duplicate memos with identical content?\nOne original is kept per group (the earliest saved, or the more recently edited; pinned and locked memos are compared safely by content).</string>
+    <string name="dedup_confirm_positive">Clean up</string>
+    <string name="dedup_progress_title">Cleaning up duplicate memos…</string>
+    <string name="dedup_progress_message">Deleting duplicate memos and their photo files from the vault.</string>
+    <string name="dedup_done">Cleaned up %1$d duplicate memos.</string>
+    <string name="dedup_failed_title">Duplicate cleanup failed</string>
+    <string name="dedup_failed">Could not clean up duplicate memos: %1$s</string>
 </resources>

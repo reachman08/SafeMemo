@@ -8,7 +8,7 @@ import org.junit.Test
 import java.nio.charset.StandardCharsets
 
 /**
- * v1.5.4 빈 백업 버그 수정 — `BackupCrypto` + `ArchiveCodec`(`SMEMOAR5`) 왕복 테스트.
+ * v1.5.4 빈 백업 버그 수정 — `BackupCrypto` + `ArchiveCodec`(`SMEMOAR6`) 왕복 테스트.
  *
  * - 실제 백업 파일 내용(메모·사진·그룹)이 비밀 메모(`isSecret`), 개별 잠금 필드, 아이콘, 사진 바이트까지 그대로 돌아온다
  * - **빈 아카이브**(메모 0 · 사진 0 · 그룹 0)는 형식상 왕복되지만 [BackupExportPolicy.shouldWrite] 가 저장을 막는다
@@ -75,10 +75,10 @@ class BackupExportRoundTripTest {
 
     private val photoBytes = ByteArray(2048) { (it % 251).toByte() }
 
-    /** `SMEMOAR5` 로 인코딩 → BackupCrypto 암호화 → 복호화 → 디코딩 */
+    /** `SMEMOAR6` 로 인코딩 → BackupCrypto 암호화 → 복호화 → 디코딩 */
     private fun encryptRoundTrip(archive: ArchiveData): ArchiveData {
         val archiveBytes = ArchiveCodec.encodeArchive(archive)
-        assertEquals("SMEMOAR5", String(archiveBytes, 0, 8, StandardCharsets.US_ASCII))
+        assertEquals("SMEMOAR6", String(archiveBytes, 0, 8, StandardCharsets.US_ASCII))
         val blob = BackupCrypto.encrypt(archiveBytes, password, iterations)
         assertTrue(BackupCrypto.isBackupHeader(blob))
         val plain = BackupCrypto.decrypt(blob, password)

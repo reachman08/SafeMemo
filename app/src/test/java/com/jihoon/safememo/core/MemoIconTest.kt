@@ -248,7 +248,7 @@ class MemoIconTest {
             tagGroups = groups
         )
         val bytes = ArchiveCodec.encodeArchive(archive)
-        assertEquals("SMEMOAR5", String(bytes, 0, 8, StandardCharsets.US_ASCII))
+        assertEquals("SMEMOAR6", String(bytes, 0, 8, StandardCharsets.US_ASCII))
         val blob = BackupCrypto.encrypt(bytes, "backup-icon-v147".toCharArray(), 12_000)
         val decoded = ArchiveCodec.decodeArchive(BackupCrypto.decrypt(blob, "backup-icon-v147".toCharArray()))
         assertEquals(archive.memos, decoded.memos)

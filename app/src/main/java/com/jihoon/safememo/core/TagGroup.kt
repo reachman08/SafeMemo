@@ -131,15 +131,47 @@ object TagGroups {
         groups.filterNot { it.id == id }
 
     /**
-     * 백업 복원 병합: 기존 그룹 유지 + 백업의 그룹은 같은 ID 면 덮어쓰고 새 ID 면 추가.
-     * 백업에 그룹이 없으면(v1.0.0~v1.2.0 백업) 기존 그룹을 그대로 둔다.
+     * 백업 복원 병합: 기존 그룹 순서·태그를 그대로 두고, 백업의 그룹을 더한다.
+     * - 같은 ID 가 이미 있으면: 내용이 같으면 그대로 두고, 다르면 백업(수정된 내용)으로 바꾼다.
+     * - 다른 ID 라도 정리된 이름 + 정리해서 정렬한 태그가 완전히 같으면 중복으로 보고 기존 그룹을 유지한다 (v1.5.5).
+     * - 백업 안에 같은 그룹이 두 번 있어도 한 번만 더한다.
+     * - 백업에 그룹이 없으면(v1.0.0~v1.2.0 백업) 기존 그룹을 그대로 둔다.
      */
     fun merge(existing: List<TagGroup>, incoming: List<TagGroup>): List<TagGroup> {
         if (incoming.isEmpty()) return existing
-        val map = LinkedHashMap<String, TagGroup>()
-        for (g in existing) map[g.id] = g
-        for (g in incoming) map[g.id] = g
-        return normalizeAll(map.values.toList())
+        val out = ArrayList(normalizeAll(existing))
+        val indexById = HashMap<String, Int>()
+        val seenFingerprints = HashSet<String>()
+        for ((i, g) in out.withIndex()) {
+            indexById[g.id] = i
+            seenFingerprints.add(fingerprint(g))
+        }
+        for (raw in incoming) {
+            if (out.size >= MAX_GROUPS) break
+            val cleaned = normalizeAll(listOf(raw))
+            if (cleaned.isEmpty()) continue
+            val g = cleaned[0]
+            val at = indexById[g.id]
+            if (at != null) {
+                if (out[at] != g) {
+                    out[at] = g
+                    seenFingerprints.add(fingerprint(g))
+                }
+                continue
+            }
+            val fp = fingerprint(g)
+            if (!seenFingerprints.add(fp)) continue
+            indexById[g.id] = out.size
+            out.add(g)
+        }
+        return out
+    }
+
+    /** 그룹 지문: 정리된 이름(대소문자 무시) + 정리된 태그를 정렬한 목록(대소문자 무시) */
+    fun fingerprint(group: TagGroup): String {
+        val name = normalizeName(group.name).lowercase(Locale.ROOT)
+        val tags = normalizeTags(group.tags).map { it.lowercase(Locale.ROOT) }.sorted()
+        return name + "\u0000" + tags.joinToString("\u001F")
     }
 
     /**

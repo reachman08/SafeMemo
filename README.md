@@ -1,13 +1,13 @@
-# 비밀메모 (SecretMemo) v1.5.4
+# 비밀메모 (SecretMemo) v1.5.5
 
 광고·분석·추적 없이 이 휴대폰 안에서만 AES-256-GCM으로 암호화해 저장하는 오프라인 비밀 메모장입니다.
 텍스트 메모 + 사진 첨부 + 사진 설명(캡션)을 지원하고, 메모마다 개별 비밀번호를 걸거나
 4자리 PIN 키패드·지문/얼굴 인식으로 잠금을 풉니다.
 
 - 앱 이름: **비밀메모** (한국어) · **SecretMemo** (English) · **秘密メモ** (日本語)
-- 패키지: `com.jihoon.safememo` · 버전: `1.5.4` (versionCode 17) · minSdk 33 · targetSdk 35
-- 다운로드: [`releases/SecretMemo-v1.5.4.apk`](releases/SecretMemo-v1.5.4.apk) (`73,412,948` bytes · SHA-256 `2b6e754b62765f08166cff3684608d8406b75a22cee9edee23e026fd38c48ad3`)
-- 직접 링크: https://github.com/reachman08/SafeMemo/raw/main/releases/SecretMemo-v1.5.4.apk
+- 패키지: `com.jihoon.safememo` · 버전: `1.5.5` (versionCode 18) · minSdk 33 · targetSdk 35
+- 다운로드: [`releases/SecretMemo-v1.5.5.apk`](releases/SecretMemo-v1.5.5.apk) (`73,465,368` bytes · SHA-256 `375187e7ea81a8c088b27b5030a9a3085630f173ef82cfe494a20e40e3d79889`)
+- 직접 링크: https://github.com/reachman08/SafeMemo/raw/main/releases/SecretMemo-v1.5.5.apk
 - 업데이트 정보: [`releases/update.json`](releases/update.json)
 - 제목 아이콘 목록(GitHub에서 추가): [`releases/icons.json`](releases/icons.json)
 - 앱 아이콘: 노트 + 펜 + 자물쇠/열쇠 (`mipmap-anydpi-v26` 적응형 + `mipmap-*` PNG)
@@ -28,6 +28,16 @@
 > 암호화된 메모가 그대로 유지됩니다.
 
 ## 주요 기능
+
+- 🧹 **백업 중복 방지 · 수정한 그대로 백업/가져오기** (v1.5.5) — 사용자 요청: "그리고 메모목록을 가져올때 같은 메모는 가져오지 않도록 2개씩 중복된다" · "그리고 백업을 하면 내가 수정한 그대로 백업이 되고 가져오기도 똑같이 되게"
+  - **원인**: `runRestore()` 가 백업의 모든 메모를 조건 없이 `vault.saveMemo` 로 쓰고, `ArchiveMerger.merge()` 는 ID 로만 중복을 판단하고 같은 ID 는 무조건 덮어썼습니다. 백업과 기기의 같은 메모가 **다른 ID** 를 가지면 같은 내용이 2개로 붙었습니다
+  - **내용 지문 중복 방지** (`core/MemoDedup.kt`) — 제목·본문(CRLF→LF · 앞뒤 공백 제거) + 사진 목록(순서대로 사진 설명 + 사진 바이트 SHA-256, 바이트를 읽을 수 없으면 파일 이름)이 모두 같으면 다른 ID 라도 중복으로 건너뜁니다. 제목만 같고 본문·사진이 다르면 둘 다 유지하고, 완전히 빈 메모는 내용으로 합치지 않고 ID 로만 판단합니다. 백업 파일 안의 중복도 한 번만 가져옵니다
+  - **같은 ID 는 더 최근 수정만 반영** — 백업 쪽 `updatedAt` 이 더 크면 그 내용으로 바꾸고(수정된 메모로 셈) 새 사진만 저장하며, 같거나 오래된 내용이면 기존 메모를 덮어쓰지 않고 건너뜁니다. 기존 금고 사진 바이트는 제목·본문·사진 개수가 같은 후보가 있을 때만 읽습니다(일반 가져오기에서는 사진을 한 장도 읽지 않음)
+  - **수정한 그대로 백업 · 가져오기 (백업 형식 `SMEMOAR6`)** — `files/vault/memo_order.enc` 의 사용자 지정 메모 순서를 백업에 함께 담습니다(`vault.loadMemoOrder()` → `ArchiveData.memoOrder`). 복원하면 백업의 메모 순서를 그대로 `vault.saveMemoOrder()` 로 저장하고 목록을 다시 그리기 전에 메모리 순서(`memoOrder`)도 바로 바꿉니다. 백업에 없던 로컬 전용 메모는 그 뒤에 붙습니다. 옛 백업(`SMEMOAR1`~`SMEMOAR5`)은 빈 순서로 읽혀 기존 로컬 순서를 그대로 씁니다. `MemoRecord` 의 모든 필드(제목·본문·태그·고정·비밀·잠금 salt/hash/반복/힌트/형식·아이콘·시각·사진 순서/ID/파일명/설명/바이트)는 `SMEMOAR6` 에서 그대로 왕복합니다
+  - **카테고리 그룹 중복 방지** — `TagGroups.merge()` 는 기존 그룹 순서를 유지하고, 같은 ID 는 내용이 다를 때만 백업 내용으로 바꾸며, 다른 ID 라도 정리된 이름 + 정렬한 태그가 같으면 중복으로 추가하지 않습니다
+  - **결과 안내** — `가져오기 완료: 새 메모 N개 추가, 중복 N개 건너뜀` · 수정이 있으면 `새 메모 N개 추가, 수정된 메모 N개 반영, 중복 N개 건너뜀` · 모두 중복이면 `새로운 메모가 없습니다. N개 모두 이미 저장된 메모라서 건너뛰었습니다.`
+  - **🧹 중복 메모 정리 (설정)** — 이미 2개씩 생긴 중복을 같은 지문으로 찾아(잠긴 메모도 내용 기준으로 안전하게 비교) 확인 창을 누르면 묶음마다 원본 1개만 남기고 정리합니다(📌 고정 > 잠금 > 태그·아이콘·힌트 등 정보 많은 것 > 먼저 만든 `createdAt` > 더 최근 `updatedAt` > 먼저 보인 순). 중복이 없으면 `중복된 메모가 없습니다.` · 지운 메모의 사진 파일과 `memoOrder` 도 함께 정리합니다
+  - core `MemoDedup`(`merge` · `planDuplicateCleanup` · `restoreMemoOrder` · `normalizeText` · `sha256Hex` · `ArchiveMergeResult` · `DuplicateCleanupPlan`), `MemoDedupTest` 28개, `TagGroupTest` 중복 방지 5개 추가
 
 - 🛡️ **빈 백업 버그 수정** (v1.5.4) — Google 드라이브·BeeFiles로 백업할 때 파일 선택 창을 고르는 사이 앱이 잠겨 `memos`·`tagGroups` 메모리 목록이 비면 **메모 0개·사진 0장**인 빈 `.safememo` 파일이 저장되고 `백업 파일을 저장했습니다 (메모 0개, 사진 0장)`이 뜨던 버그를 고쳤습니다(그 파일을 불러오면 `백업 파일에 메모가 없습니다`가 떴습니다)
   - **백업은 이제 금고(vault)에서 직접 읽습니다** — `runExport(uri)`·`launchShareBackup()` 모두 워커 스레드에서 `vault.loadMemos()`·`vault.loadTagGroups()` 를 읽어 `buildEncryptedBackup()` 으로 다시 암호화합니다. Android Keystore 키는 사용자 인증을 요구하지 않아(`setUserAuthenticationRequired(false)`) 잠금 상태여도 복호화되므로, 선택 창에서 앱이 잠겨도 메모·사진·그룹이 빠짐없이 백업됩니다(메모 내용을 화면에 보여 주거나 `showList()` 를 부르지 않음)
@@ -245,9 +255,9 @@ v1.5.0에서 ML Kit 번역이 추가되며 병합된 AndroidManifest 에 `ACCESS
 - **마스터 키**: Android Keystore `safememo_master_key_v1` (AES-256-GCM, 랜덤 IV 필수). 키는 휴대폰 밖으로 나가지 않음
 - **온디바이스 번역 캐시**(v1.5.0): `OnDeviceTranslatorManager` 메모리 캐시에만 존재(디스크·백업에 쓰지 않음). 잠긴·비밀 메모(`isLocked`)는 `requestMemo`/`cached` 에서 무조건 null. 앱을 잠그면(`lockNow`) `clearCache()` 로 즉시 지움. 번역 결과는 원본 `MemoRecord`를 절대 수정하지 않음
 - **메모 파일**: `files/vault/memos/<id>.enc` — 메모 직렬화(제목·본문·태그·고정·비밀 메모·만든 시각·저장 시각·사진 메타 `{id, fileName, caption}` + v1.1.0 잠금 메타 `lockSalt·lockHash·lockIterations·lockHint` + v1.2.0 형식 `lockDigits` + v1.4.7 제목 아이콘 `icon`)을 AES-256-GCM 암호화. AAD=`memo:<id>`
-  - 형식 매직: v1.4.7 메모 파일 `SMEMO4` · 백업 `SMEMOAR5`(잠금 형식 뒤에 정리된 아이콘 문자열 추가) — v1.3.0~v1.4.6 백업 `SMEMOAR4`(사진 목록 뒤 카테고리 그룹) · v1.2.0 `SMEMO3` / `SMEMOAR3` · v1.1.0 `SMEMO2` / `SMEMOAR2` · v1.0.0 `SMEMO1` / `SMEMOAR1`도 그대로 읽음(옛 파일의 아이콘은 `""`, 형식은 '모름', 그룹은 빈 목록으로 채움)
+  - 형식 매직: v1.5.5 백업 `SMEMOAR6`(카테고리 그룹 뒤에 사용자 지정 메모 순서 `memo_order` ID 목록 추가) · 메모 파일은 v1.4.7 `SMEMO4`(잠금 형식 뒤에 정리된 아이콘 문자열) — v1.4.7~v1.5.4 백업 `SMEMOAR5` · v1.3.0~v1.4.6 백업 `SMEMOAR4`(사진 목록 뒤 카테고리 그룹) · v1.2.0 `SMEMO3` / `SMEMOAR3` · v1.1.0 `SMEMO2` / `SMEMOAR2` · v1.0.0 `SMEMO1` / `SMEMOAR1`도 그대로 읽음(옛 파일의 아이콘은 `""`, 형식은 '모름', 그룹은 빈 목록, 메모 순서는 빈 목록으로 채움)
 - **카테고리 그룹 파일**(v1.3.0+): `files/vault/tag_groups.enc` — `TAGGRP1` 직렬화(그룹 `{id, name, tags[]}`)를 AES-256-GCM 암호화. AAD=`tag_groups`. 그룹 이름·카테고리 이름도 암호문으로만 저장
-- **메모 순서 파일**(v1.5.1+): `files/vault/memo_order.enc` — `MEMORD1` 직렬화(사용자가 끌어 정한 메모 ID 목록)를 AES-256-GCM 암호화. AAD=`memo_order`. 어떤 메모 ID 도 평문으로 저장하지 않으며, 없거나 손상되었으면 빈 목록으로 돌아가 기존 기본 정렬(📌 고정 → 저장 시각 최신순)을 씁니다. 앱을 잠그면 메모리에서도 비웁니다
+- **메모 순서 파일**(v1.5.1+, v1.5.5 백업 포함): `files/vault/memo_order.enc` — `MEMORD1` 직렬화(사용자가 끌어 정한 메모 ID 목록)를 AES-256-GCM 암호화. AAD=`memo_order`. 어떤 메모 ID 도 평문으로 저장하지 않으며, 없거나 손상되었으면 빈 목록으로 돌아가 기존 기본 정렬(📌 고정 → 저장 시각 최신순)을 씁니다. 앱을 잠그면 메모리에서도 비웁니다. v1.5.5 부터는 백업(`SMEMOAR6`) 안에도 이 순서를 함께 담아 복원합니다
 - **개별 메모 비밀번호**: `PBKDF2WithHmacSHA256`, 16바이트 무작위 salt, 120,000회 → 32바이트 해시(Base64)만 저장. 보기/숨기기 `👁` 입력란, 최대 64자, 힌트는 빈 문자열 대신 null
 - **빠른 확인 세션**: 메모리에서만 유지되는 만료 시각(10분). 화면을 떠나기·지금 잠그기·만료 시 즉시 해제(디스크에 저장하지 않음)
 - **사진 파일**: `files/vault/photos/<id>.enc` — 사진 바이트를 AES-256-GCM 암호화. AAD=`photo:<id>` (파일 바꿔치기 거부)
@@ -279,7 +289,7 @@ export GRADLE_USER_HOME=/workspace/.toolchain/gradle-home
 /workspace/.toolchain/gradle-8.10.2/bin/gradle testDebugUnitTest assembleDebug lintDebug
 ```
 
-- 단위 테스트 **368개** (JVM): AES-256-GCM 왕복/잘못된 키/변조·IV·태그·AAD 거부, PIN 해시/검증,
+- 단위 테스트 **402개** (JVM): AES-256-GCM 왕복/잘못된 키/변조·IV·태그·AAD 거부, PIN 해시/검증,
   백업 비밀번호 아카이브 왕복/변조 거부, 메모·사진 설명(캡션)·비밀 메모·시각 직렬화 왕복, 업데이트 URL 검증,
   v1.1.0 개별 메모 잠금(해시/검증/힌트 정규화·salt), 10분 빠른 확인 세션 만료/남은 분,
   v1.2.0 4자리 자동 제출 키패드 상태 머신(4번째 숫자 자동 제출·검증 중 입력 무시·틀림 후 초기화 재입력·입력→확인 흐름·
@@ -305,13 +315,15 @@ export GRADLE_USER_HOME=/workspace/.toolchain/gradle-home
   v1.5.0 온디바이스 번역(`TranslationPolicy`: KO/JA/EN 감지·가나/한자·섞인 글, 숫자만·전화번호·URL/이메일만·비밀번호/ID 토큰 제외, `targetLangForApp` 시스템 로케일 매핑·미지원 언어는 영어, `shouldAutoTranslate` 기능 꺼짐·비밀 메모·개별 잠금·같은 언어·번역 불가 글 제외, 제목/본문이 서로 다른 언어일 때 필드별 판단, `cacheKey` 메모 수정·언어 변경 시 무효·대소문자/지역 태그 정규화, `chunkText` 최대 길이·줄바꿈·문장 경계·서로게이트 보존),
   v1.5.1 사용자 지정 메모 순서(`MemoOrder`: 저장 순서 없을 때 기본 정렬(📌 고정 → 저장 시각 최신순), 사용자 지정 순서 보존·📌 고정보다 우선, 새 메모 맨 위 최신순, `normalize`/`prune` 지워진 ID·중복·잘못된 ID 정리, `move`/`moveUp`/`moveDown` 전체 목록 이동·맨 위/맨 아래·범위 보정·잘못된 이동 무시, `reorderVisible`/`moveInSubset`/`moveUpInSubset`/`moveDownInSubset` 부분집합(전체 vs 📁 그룹 폴더) 슬롯만 교환·보이지 않는 메모 자리 유지, `canonicalFullOrder`, `encode`/`decode` `MEMORD1` 왕복·손상/잘못된 ID/과대 개수 거부, AesGcm `AAD=memo_order` 결합, 잠긴 메모 잠금 상태·`MemoCardPrivacy` 가림 규칙 불변), v1.5.1 번역 규칙 보완(`TranslationPolicy.isSkippedPair`: EN→JA 만 false, EN→JA 제목/본문 그대로 · KO→JA · JA→KO · KO→EN · JA→EN · EN→KO 는 true, 한국어 제목+영어 본문 혼합 메모는 한국어 필드만 번역),
   v1.5.2 드래그 순서 이동 계산(`DragReorder`: `isCardTag`·`cardIndexOf`·`cardIndexOfChild` — host 자식 중 비카드 헤더/추가 알약을 세지 않는 카드 인덱스 매핑, `slotCenters`·`targetIndex` 가장 가까운 슬롯·경계값·NaN 보정·빈 목록 -1, `shiftSlots` 위/아래 형제가 비켜줄 슬롯 수, `moveIds` 최종 ID 순서, `applyVisibleMove` 전체/그룹 폴더 부분집합 반영), `DragReorderTest` 25개(헤더 오프셋 · 카드 0/가운데/마지막 카드 위아래 · 98개 메모 · 빈 목록/잘못된 인덱스/NaN · 비켜주기 · 이동 후 원본 불변 · 그룹 폴더 부분집합),
-  v1.5.4 빈 백업 방지(`BackupExportPolicy`: 메모 0·사진 0·그룹 0 만 false, 메모·사진·그룹 각각 하나만 있어도 true, 음수 개수는 빈 것으로 취급, `ArchiveData` 기준 `isEmpty`/`shouldWrite`) + `BackupExportPolicyTest` 11개, `SMEMOAR5`+`BackupCrypto` 왕복(`BackupExportRoundTripTest` 6개 — 비밀 메모 `isSecret`·개별 잠금 4자리/긴 비밀번호·힌트·아이콘·태그 그룹·사진 바이트 보존, 빈 아카이브는 왕복은 되지만 저장 거부, 메모만·사진만·그룹만 있는 아카이브는 저장 허용, 잘못된 비밀번호 거부),
+  v1.5.4 빈 백업 방지(`BackupExportPolicy`: 메모 0·사진 0·그룹 0 만 false, 메모·사진·그룹 각각 하나만 있어도 true, 음수 개수는 빈 것으로 취급, `ArchiveData` 기준 `isEmpty`/`shouldWrite`) + `BackupExportPolicyTest` 11개, `SMEMOAR6`+`BackupCrypto` 왕복(`BackupExportRoundTripTest` 6개 — 비밀 메모 `isSecret`·개별 잠금 4자리/긴 비밀번호·힌트·아이콘·태그 그룹·사진 바이트 보존, 빈 아카이브는 왕복은 되지만 저장 거부, 메모만·사진만·그룹만 있는 아카이브는 저장 허용, 잘못된 비밀번호 거부),
+  v1.5.5 백업 중복 방지·수정 그대로 백업/복원(`MemoDedupTest` 28개 — 같은 ID 같거나 오래된 `updatedAt` 은 덮어쓰지 않고 건너뜀, 같은 ID 더 최근 `updatedAt` 은 수정으로 반영·새 사진만 저장, 다른 ID 같은 제목·본문·사진(설명+바이트 SHA-256) 중복 건너뜀, 제목만 같고 본문·사진이 다르면 둘 다 유지, 사진 설명·순서·바이트가 다르면 유지, CRLF·앞뒤 공백 정규화, 바이트를 못 읽으면 파일 이름 비교, 백업 내부 중복 1회만, 빈 메모는 ID 로만 중복 판단, 일반 가져오기는 기존 사진을 읽지 않음, 중복 정리 원본 선택(📌 고정·잠금·먼저 만든 것·공유 사진 보존), `restoreMemoOrder` 백업 순서 그대로 + 로컬 전용 메모 뒤에, `SMEMOAR6` 모든 필드·그룹 순서·메모 순서·사진 바이트 왕복, `SMEMOAR1`~`SMEMOAR5` 하위 호환·빈 메모 순서), `TagGroupTest` 병합 중복 방지 5개,
 - 소스: `app/src/main/java/com/jihoon/safememo/` (UI·저장소·업데이트·`PinKeypadScreen.kt`·`OnDeviceTranslatorManager.kt`), `.../core/` (순수 Kotlin 암호화/백업/잠금·키패드·빠른 묶기·스크린샷 정책·번역 정책·메모 순서·드래그 순서 계산 로직)
-- 문자열 리소스: `values`(한국어 기본) · `values-ko` · `values-en` · `values-ja` — 키 349개 동일 (v1.5.4는 6개 추가: `backup_export_empty_title`·`backup_export_empty_message`·`backup_export_expired_title`·`backup_export_expired_message`·`backup_share_locked_title`·`backup_share_locked_message`)
-- APK 크기: v1.5.3 72,865,209 bytes → **v1.5.4 73,412,948 bytes** (내용은 `AndroidManifest.xml`(versionCode 17·versionName 1.5.4)·`classes2~4.dex`·`resources.arsc` 만 커졌고, 나머지 +54만 바이트는 `lib/arm64-v8a/libtranslate_jni.so` 앞 zipalign 정렬 여백). 빌드 환경 메모리(4GB) 때문에 `testDebugUnitTest assembleDebug` 와 `lintDebug` 는 별도 실행했습니다(둘 다 성공, **단위 테스트 368개 전부 통과**, lint **0 errors**·80 warnings).
+- 문자열 리소스: `values`(한국어 기본) · `values-ko` · `values-en` · `values-ja` — 키 364개 동일 (v1.5.5는 15개 추가·2개 문구 수정: `backup_import_success_updated`·`backup_import_all_duplicates`·`settings_dedup_memos`·`dedup_scan_title`·`dedup_scan_message`·`dedup_none_title`·`dedup_none`·`dedup_confirm_title`·`dedup_confirm_message`·`dedup_confirm_positive`·`dedup_progress_title`·`dedup_progress_message`·`dedup_done`·`dedup_failed_title`·`dedup_failed`, `backup_import_success`·`backup_import_confirm_message` 문구 갱신)
+- APK 크기: v1.5.4 73,412,948 bytes → **v1.5.5 73,465,368 bytes** (서명은 같은 디버그 키스토어 `c9d343f0…e80313ca`, versionCode 18·versionName 1.5.5, 권한 변화 없음). 빌드 환경 메모리(4GB) 때문에 `testDebugUnitTest assembleDebug` 와 `lintDebug` 는 별도 실행했습니다(둘 다 성공, **단위 테스트 402개 전부 통과**, lint **0 errors**·90 warnings).
 
 ## 이번 빌드에서 실기기로 아직 확인하지 못한 부분
 
+- Galaxy S25 Ultra에서 v1.5.5 백업 중복 방지·순서 복원의 실제 확인: ① 이미 메모가 있는 기기에서 백업을 다시 `⬆ 불러오기` 했을 때 같은 메모가 2개씩 늘지 않고 `새로운 메모가 없습니다. N개 모두 이미 저장된 메모라서 건너뛰었습니다.`(또는 수정이 있으면 `수정된 메모 N개 반영`)가 뜨는지 ② 메모를 하나 수정한 뒤 백업 → 불러오기 하면 수정한 내용 그대로, 사진 1장도 그대로인지 ③ 메모를 끌어 순서를 바꾼 뒤 백업 → 새 금고(또는 다른 기기)에서 불러오면 그 순서 그대로 보이는지 ④ 설정 `🧹 중복 메모 정리` → 중복 개수 확인 창 → `정리` 후 원본 1개씩만 남고 목록·순서·잠긴 메모가 그대로인지 ⑤ 옛 백업(v1.5.4 이전)도 그대로 불러와지는지
 - Galaxy S25 Ultra에서 v1.5.4 빈 백업 수정의 실제 확인: ① 앱 잠금을 켠 상태에서 설정 → `⬇ 구글 드라이브 / 파일에 암호화 백업` → 비밀번호 입력 → Google 드라이브·BeeFiles에서 저장 위치를 고르는 동안 화면을 끄거나 다른 앱을 갔다 와(자동 잠금) 저장해도 `백업 파일을 저장했습니다 (메모 N개, 사진 M장)`에 실제 개수가 나오고, 그 파일을 `⬆ 불러오기`로 복원했을 때 메모·사진·그룹이 그대로 돌아오는지 ② 금고에 메모가 하나도 없을 때(또는 모든 파일을 읽지 못할 때) 빈 `.safememo` 를 쓰지 않고 `빈 백업은 저장하지 않았습니다` 창이 뜨고 선택 창이 만든 빈 파일이 남지 않는지 ③ `📤 암호화 백업 공유 (BeeFiles 등)`도 잠금 상태에서 같은 개수로 백업되는지 ④ 불러오기 파일 선택 중 앱이 잠겼을 때 잠금 화면 위에 비밀번호 창이 뜨지 않는지
 
 - Galaxy S25 Ultra에서 v1.5.3 손잡이 배치의 실제 모습: ① 목록 카드에서 `⠿` 6점 손잡이가 카드 맨 오른쪽(📌 버튼 오른쪽, 8dp 간격)에 세로 가운데로 보이는지 ② 카드 왼쪽의 제목·아이콘·저장 날짜가 카드 왼쪽 가장자리에 가지런히 정렬돼 보이는지 ③ 오른쪽 `⠿` 손잡이를 누르고 위/아래로 끌 때 v1.5.2처럼 카드가 손가락을 따라오고 순서가 바뀌는지 ④ 길게 눌러 여러 개 선택 모드에서는 왼쪽 ✓ 배지가 그대로이고 손잡이는 보이지 않는지 ⑤ 잠긴 메모 🔒/🔑 마스킹이 그대로인지

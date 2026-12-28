@@ -30,6 +30,10 @@ class ArchiveFormatException(message: String) : Exception(message)
  * - v1.4.7 부터는 메모 파일만 "SMEMO4", 백업 아카이브는 "SMEMOAR5" 로 쓰고,
  *   메모마다 v1.2.0 형식(SMEMO3) 끝(잠금 형식 뒤)에 아이콘 문자열(MemoIcons.sanitize)을 덧붙인다.
  *   v1.0.0~v1.4.6 파일/백업(SMEMO1~3 · SMEMOAR1~4)은 그대로 읽고 아이콘은 ""(없음)으로 채운다.
+ * - v1.5.5 부터는 백업 아카이브만 "SMEMOAR6" 로 쓰고, 카테고리 그룹 목록 뒤에
+ *   사용자가 끌어서 정한 메모 순서(memoOrder: ID 목록)를 덧붙인다.
+ *   v1.0.0~v1.5.4 백업(SMEMOAR1~5)은 그대로 읽고 메모 순서는 빈 목록(기본 정렬)으로 채운다.
+ *   메모 파일 형식은 v1.4.7("SMEMO4") 그대로다.
  * - 카테고리 그룹 저장 파일(vault/tag_groups.enc 평문)은 "TAGGRP1" 매직을 쓴다.
  *
  * 문자열은 [4바이트 길이][UTF-8 바이트] 로 저장해 길이 제한(65535)을 피한다.
@@ -44,6 +48,7 @@ object ArchiveCodec {
     private const val ARCHIVE_MAGIC_V3 = "SMEMOAR3"
     private const val ARCHIVE_MAGIC_V4 = "SMEMOAR4"
     private const val ARCHIVE_MAGIC_V5 = "SMEMOAR5"
+    private const val ARCHIVE_MAGIC_V6 = "SMEMOAR6"
     private const val TAG_GROUPS_MAGIC_V1 = "TAGGRP1"
     private const val MAX_STRING_BYTES = 16 * 1024 * 1024
     private const val MAX_PHOTO_BYTES = 128 * 1024 * 1024
@@ -285,7 +290,7 @@ object ArchiveCodec {
     fun encodeArchive(data: ArchiveData): ByteArray {
         val baos = ByteArrayOutputStream()
         DataOutputStream(baos).use { out ->
-            out.write(ARCHIVE_MAGIC_V5.toByteArray(StandardCharsets.US_ASCII))
+            out.write(ARCHIVE_MAGIC_V6.toByteArray(StandardCharsets.US_ASCII))
             out.writeInt(data.memos.size)
             for (m in data.memos) writeMemoV4(out, m)
             out.writeInt(data.photos.size)
@@ -301,6 +306,10 @@ object ArchiveCodec {
             if (data.tagGroups.size > MAX_ITEMS) throw ArchiveFormatException("그룹 개수가 올바르지 않습니다")
             out.writeInt(data.tagGroups.size)
             for (g in data.tagGroups) writeGroup(out, g)
+            // v1.5.5: 사용자 지정 메모 순서 (정리된 ID 만 저장)
+            val order = MemoOrder.normalize(data.memoOrder)
+            out.writeInt(order.size)
+            for (id in order) writeString(out, id)
             out.flush()
         }
         return baos.toByteArray()
@@ -309,11 +318,13 @@ object ArchiveCodec {
     fun decodeArchive(bytes: ByteArray): ArchiveData {
         if (bytes.size < ARCHIVE_MAGIC_V3.length) throw ArchiveFormatException("데이터가 잘렸거나 손상되었습니다")
         val r = Reader(bytes)
-        r.readMagic(ARCHIVE_MAGIC_V1, ARCHIVE_MAGIC_V2, ARCHIVE_MAGIC_V3, ARCHIVE_MAGIC_V4, ARCHIVE_MAGIC_V5)
+        r.readMagic(
+            ARCHIVE_MAGIC_V1, ARCHIVE_MAGIC_V2, ARCHIVE_MAGIC_V3, ARCHIVE_MAGIC_V4, ARCHIVE_MAGIC_V5, ARCHIVE_MAGIC_V6
+        )
         val magic = String(bytes, 0, ARCHIVE_MAGIC_V3.length, StandardCharsets.US_ASCII)
         val withLock = magic != ARCHIVE_MAGIC_V1
-        val withLockDigits = magic == ARCHIVE_MAGIC_V3 || magic == ARCHIVE_MAGIC_V4 || magic == ARCHIVE_MAGIC_V5
-        val withIcon = magic == ARCHIVE_MAGIC_V5
+        val withLockDigits = magic == ARCHIVE_MAGIC_V3 || magic == ARCHIVE_MAGIC_V4 || magic == ARCHIVE_MAGIC_V5 || magic == ARCHIVE_MAGIC_V6
+        val withIcon = magic == ARCHIVE_MAGIC_V5 || magic == ARCHIVE_MAGIC_V6
         val memoCount = r.readIntChecked(MAX_ITEMS)
         val memos = ArrayList<MemoRecord>(minOf(memoCount, 256))
         repeat(memoCount) { memos.add(readMemo(r, withLock, withLockDigits, withIcon)) }
@@ -332,17 +343,27 @@ object ArchiveCodec {
             photos.add(ArchivePhoto(id, fileName, caption, b))
         }
         // v1.3.0+: 사진 목록 뒤 카테고리 그룹. 옛 백업(V1~V3)에는 없으므로 빈 목록.
-        val tagGroups = if (magic == ARCHIVE_MAGIC_V4 || magic == ARCHIVE_MAGIC_V5) readGroups(r) else emptyList()
-        return ArchiveData(memos, photos, tagGroups)
+        val tagGroups = if (magic == ARCHIVE_MAGIC_V4 || magic == ARCHIVE_MAGIC_V5 || magic == ARCHIVE_MAGIC_V6) readGroups(r) else emptyList()
+        // v1.5.5: SMEMOAR6 에만 있는 사용자 지정 메모 순서. 옛 백업(V1~V5)에는 없으므로 빈 목록.
+        val memoOrder = if (magic == ARCHIVE_MAGIC_V6) {
+            val count = r.readIntChecked(MAX_ITEMS)
+            val ids = ArrayList<String>(minOf(count, 256))
+            val seen = HashSet<String>()
+            repeat(count) {
+                val id = r.readString().trim()
+                if (MemoOrder.isValidId(id) && seen.add(id)) ids.add(id)
+            }
+            ids
+        } else emptyList()
+        return ArchiveData(memos, photos, tagGroups, memoOrder)
     }
 }
 
-/** 백업 가져오기 시 기존 메모와 병합 (같은 ID 는 백업 내용으로 덮어씀, 순서 유지) */
+/**
+ * 백업 가져오기 시 기존 메모와 병합 (v1.5.5 부터 실제 규칙은 [MemoDedup.merge]).
+ * 같은 ID 는 더 최근에 수정된(updatedAt 이 큰) 백업 내용만 반영하고, 내용이 같은 중복 메모는 추가하지 않는다.
+ */
 object ArchiveMerger {
-    fun merge(existing: List<MemoRecord>, incoming: List<MemoRecord>): List<MemoRecord> {
-        val map = LinkedHashMap<String, MemoRecord>()
-        for (m in existing) map[m.id] = m
-        for (m in incoming) map[m.id] = m
-        return map.values.toList()
-    }
+    fun merge(existing: List<MemoRecord>, incoming: List<MemoRecord>): List<MemoRecord> =
+        MemoDedup.merge(existing, incoming).merged
 }

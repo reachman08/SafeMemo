@@ -50,11 +50,11 @@ import androidx.biometric.BiometricPrompt
 import androidx.fragment.app.FragmentActivity
 import com.jihoon.safememo.core.ArchiveCodec
 import com.jihoon.safememo.core.ArchiveData
-import com.jihoon.safememo.core.ArchiveMerger
 import com.jihoon.safememo.core.ArchivePhoto
 import com.jihoon.safememo.core.BackupCrypto
 import com.jihoon.safememo.core.BackupExportPolicy
 import com.jihoon.safememo.core.DragReorder
+import com.jihoon.safememo.core.MemoDedup
 import com.jihoon.safememo.core.MemoDelete
 import com.jihoon.safememo.core.MemoDeletePlan
 import com.jihoon.safememo.core.MemoIcons
@@ -6160,6 +6160,11 @@ class MainActivity : FragmentActivity() {
             rowButton(getString(R.string.settings_backup_share)) { exportBackupFlow(shareInstead = true) },
             lpMatch().also { it.topMargin = dp(8) }
         )
+        // v1.5.5: 이미 2개씩 생긴 중복 메모를 같은 내용 기준으로 찾아 원본 1개만 남긴다 (확인 후에만 삭제)
+        col.addView(
+            rowButton(getString(R.string.settings_dedup_memos)) { runDuplicateCleanupFlow() },
+            lpMatch().also { it.topMargin = dp(8) }
+        )
         col.addView(noteText(getString(R.string.settings_backup_hint)))
         col.addView(noteText(getString(R.string.settings_backup_note)))
 
@@ -6363,7 +6368,8 @@ class MainActivity : FragmentActivity() {
                 // 금고의 메모·그룹을 빠짐없이 백업한다 (사용자의 백업 비밀번호로만 열 수 있음)
                 val snapshot = vault.loadMemos()
                 val groupsSnapshot = vault.loadTagGroups()
-                val built = buildEncryptedBackup(snapshot, groupsSnapshot, password)
+                val orderSnapshot = vault.loadMemoOrder()
+                val built = buildEncryptedBackup(snapshot, groupsSnapshot, orderSnapshot, password)
                 if (!BackupExportPolicy.shouldWrite(built.memoCount, built.photoCount, built.groupCount)) {
                     main.post {
                         dismissProgressDialog()
@@ -6428,8 +6434,13 @@ class MainActivity : FragmentActivity() {
         val groupCount: Int
     )
 
-    /** 메모(암호화된 사진 + 설명 포함)와 카테고리 그룹(v1.3.0+)을 평문 아카이브로 모아 백업 비밀번호로 AES-256-GCM 암호화 */
-    private fun buildEncryptedBackup(snapshot: List<MemoRecord>, groupsSnapshot: List<TagGroup>, password: CharArray): EncryptedBackup {
+    /** 메모(암호화된 사진 + 설명 포함) · 카테고리 그룹(v1.3.0+) · 사용자 지정 메모 순서(v1.5.5)를 평문 아카이브로 모아 백업 비밀번호로 AES-256-GCM 암호화 */
+    private fun buildEncryptedBackup(
+        snapshot: List<MemoRecord>,
+        groupsSnapshot: List<TagGroup>,
+        orderSnapshot: List<String>,
+        password: CharArray
+    ): EncryptedBackup {
         try {
             val photos = ArrayList<ArchivePhoto>()
             val memosOut = ArrayList<MemoRecord>()
@@ -6446,7 +6457,8 @@ class MainActivity : FragmentActivity() {
                 }
                 memosOut.add(if (kept.size == m.photos.size) m else m.copy(photos = kept))
             }
-            val archive = ArchiveData(memosOut, photos, groupsSnapshot)
+            // v1.5.5: 사용자가 끌어서 정한 메모 순서도 그대로 백업에 담는다 (SMEMOAR6)
+            val archive = ArchiveData(memosOut, photos, groupsSnapshot, orderSnapshot)
             // v1.5.4: 메모·사진·그룹이 모두 0개인 빈 아카이브는 암호화하지 않고 빈 결과를 돌려준다
             // (호출한 쪽에서 BackupExportPolicy 로 확인해 파일을 쓰지 않고 안내 창을 띄운다)
             val blob = if (BackupExportPolicy.shouldWrite(archive)) {
@@ -6476,7 +6488,8 @@ class MainActivity : FragmentActivity() {
                 // 화면 상태와 상관없이 암호화 금고(vault)에서 직접 읽어 사용자의 백업 비밀번호로 다시 암호화한다.
                 val snapshot = vault.loadMemos()
                 val groupsSnapshot = vault.loadTagGroups()
-                val built = buildEncryptedBackup(snapshot, groupsSnapshot, password)
+                val orderSnapshot = vault.loadMemoOrder()
+                val built = buildEncryptedBackup(snapshot, groupsSnapshot, orderSnapshot, password)
                 if (!BackupExportPolicy.shouldWrite(built.memoCount, built.photoCount, built.groupCount)) {
                     // 빈 .safememo 를 조용히 쓰지 않는다 — 선택 창이 만들어 둔 빈 파일을 지우고 안내 창을 띄운다
                     deleteCreatedDocumentQuietly(uri)
@@ -6632,30 +6645,149 @@ class MainActivity : FragmentActivity() {
             try {
                 val safeMemos = archive.memos.filter { m -> VaultStore.isSafeId(m.id) && m.photos.all { VaultStore.isSafeId(it.id) } }
                 val safePhotos = archive.photos.filter { VaultStore.isSafeId(it.id) }
-                for (p in safePhotos) vault.savePhoto(p.id, p.bytes)
+                val incomingPhotoBytes = HashMap<String, ByteArray>(safePhotos.size)
+                for (p in safePhotos) incomingPhotoBytes[p.id] = p.bytes
+
+                // v1.5.5: 중복 방지 병합 — 같은 ID 는 더 최근 수정(updatedAt 이 큼)만 반영하고,
+                // 다른 ID 라도 제목·본문·사진 내용이 같으면 추가하지 않는다.
+                // 기존 금고 사진 바이트는 제목·본문·사진 개수가 같은 후보가 있을 때만 읽는다.
                 val existing = vault.loadMemos()
-                val merged = ArchiveMerger.merge(existing, safeMemos)
-                for (m in safeMemos) vault.saveMemo(m)
+                val result = MemoDedup.merge(
+                    existing = existing,
+                    incoming = safeMemos,
+                    incomingPhotos = incomingPhotoBytes,
+                    existingPhotoLoader = { id -> try { vault.readPhoto(id) } catch (_: Throwable) { null } }
+                )
+
+                // 새로 추가되거나 수정된 메모가 참조하는 사진만 저장한다 (기존 메모·사진은 그대로)
+                val savePhotoIds = result.addedPhotoIds.toHashSet()
+                for (p in safePhotos) if (p.id in savePhotoIds) vault.savePhoto(p.id, p.bytes)
+                for (m in result.added) vault.saveMemo(m)
+                for (m in result.updated) vault.saveMemo(m)
+                // 수정으로 더 이상 쓰지 않게 된 사진 파일 정리 (수정된 메모가 있을 때만)
+                if (result.updated.isNotEmpty()) {
+                    try {
+                        vault.deleteOrphanPhotos(result.merged.flatMap { it.photoIds }.toSet())
+                    } catch (_: Throwable) {
+                    }
+                }
+
                 // v1.3.0: 카테고리 그룹 복원 — 옛 백업(v1.0~v1.2)에는 그룹이 없으므로 기존 그룹을 그대로 둔다
+                // v1.5.5: 같은 ID 면 수정된 내용만 반영, 다른 ID 라도 이름+태그가 같으면 중복으로 추가하지 않는다
                 val incomingGroups = archive.tagGroups.filter { TagGroups.isValidId(it.id) && it.name.isNotBlank() }
                 val existingGroups = vault.loadTagGroups()
                 val mergedGroups = TagGroups.merge(existingGroups, incomingGroups)
-                if (incomingGroups.isNotEmpty()) vault.saveTagGroups(mergedGroups)
+                if (incomingGroups.isNotEmpty() && mergedGroups != existingGroups) vault.saveTagGroups(mergedGroups)
+
+                // v1.5.5: 사용자 지정 메모 순서 복원 — 백업 순서 그대로 + 백업에 없던 로컬 전용 메모는 뒤에
+                val existingOrder = vault.loadMemoOrder()
+                val finalOrder = MemoDedup.restoreMemoOrder(existingOrder, archive.memoOrder, result.merged)
+                if (finalOrder != existingOrder) vault.saveMemoOrder(finalOrder)
+
                 main.post {
                     dismissProgressDialog()
                     memos.clear()
-                    memos.addAll(merged)
+                    memos.addAll(result.merged)
                     if (incomingGroups.isNotEmpty()) {
                         tagGroups.clear()
                         tagGroups.addAll(mergedGroups)
                     }
-                    showToast(getString(R.string.backup_import_success, safeMemos.size))
+                    memoOrder = finalOrder
+                    for (m in result.updated) translator.evictMemo(m.id)
+                    for (m in result.updated) for (p in m.photoIds) thumbCache.remove(p)
+                    val addedCount = result.added.size
+                    val updatedCount = result.updated.size
+                    val skippedCount = result.skippedDuplicates
+                    val toast = when {
+                        updatedCount > 0 -> getString(R.string.backup_import_success_updated, addedCount, updatedCount, skippedCount)
+                        addedCount == 0 && skippedCount > 0 -> getString(R.string.backup_import_all_duplicates, skippedCount)
+                        else -> getString(R.string.backup_import_success, addedCount, skippedCount)
+                    }
+                    showToast(toast)
                     showList()
                 }
             } catch (e: Throwable) {
                 main.post {
                     dismissProgressDialog()
                     showAlertText(getString(R.string.backup_import_failed, e.message ?: e.javaClass.simpleName))
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- v1.5.5 중복 메모 정리 (설정)
+
+    /**
+     * 기존 금고에 이미 2개씩 생긴 중복 메모를 찾아 정리한다.
+     * - 먼저 지금 화면 순서(사용자 지정 순서)로 목록을 만들고 같은 지문([MemoDedup])으로 중복만 찾는다 (바꾸지 않음).
+     * - 중복이 없으면 안내만, 있으면 확인 창을 띄운 뒤 사용자가 확인했을 때만 지운다.
+     */
+    private fun runDuplicateCleanupFlow() {
+        showProgressDialog(getString(R.string.dedup_scan_title), getString(R.string.dedup_scan_message))
+        worker.execute {
+            try {
+                val loaded = vault.loadMemos()
+                val loadedOrder = MemoOrder.prune(vault.loadMemoOrder(), loaded.map { it.id })
+                val ordered = MemoOrder.applyOrder(loaded, loadedOrder)
+                val plan = MemoDedup.planDuplicateCleanup(ordered) { id ->
+                    try {
+                        vault.readPhoto(id)
+                    } catch (_: Throwable) {
+                        null
+                    }
+                }
+                main.post {
+                    dismissProgressDialog()
+                    if (!Session.unlocked) return@post
+                    if (plan.isEmpty) {
+                        showAlertText(getString(R.string.dedup_none_title), getString(R.string.dedup_none))
+                    } else {
+                        confirmDuplicateCleanup(plan)
+                    }
+                }
+            } catch (e: Throwable) {
+                main.post {
+                    dismissProgressDialog()
+                    if (Session.unlocked) showAlertText(getString(R.string.dedup_failed_title), getString(R.string.dedup_failed, e.message ?: e.javaClass.simpleName))
+                }
+            }
+        }
+    }
+
+    private fun confirmDuplicateCleanup(plan: com.jihoon.safememo.core.DuplicateCleanupPlan) {
+        val dlg = AlertDialog.Builder(this)
+            .setTitle(R.string.dedup_confirm_title)
+            .setMessage(getString(R.string.dedup_confirm_message, plan.duplicateCount))
+            .setPositiveButton(R.string.dedup_confirm_positive) { _, _ -> runDuplicateCleanup(plan) }
+            .setNegativeButton(R.string.common_cancel, null)
+            .create()
+        dlg.show()
+        track(dlg)
+    }
+
+    private fun runDuplicateCleanup(plan: com.jihoon.safememo.core.DuplicateCleanupPlan) {
+        showProgressDialog(getString(R.string.dedup_progress_title), getString(R.string.dedup_progress_message))
+        worker.execute {
+            try {
+                for (id in plan.removedIds) vault.deleteMemo(id)
+                for (pid in plan.removedPhotoIds) vault.deletePhoto(pid)
+                val remainingIds = plan.kept.map { it.id }
+                val nextOrder = MemoOrder.prune(vault.loadMemoOrder(), remainingIds)
+                vault.saveMemoOrder(nextOrder)
+                main.post {
+                    dismissProgressDialog()
+                    memos.clear()
+                    memos.addAll(plan.kept)
+                    memoOrder = nextOrder
+                    for (id in plan.removedIds) translator.evictMemo(id)
+                    for (pid in plan.removedPhotoIds) thumbCache.remove(pid)
+                    showToast(getString(R.string.dedup_done, plan.duplicateCount))
+                    showSettings()
+                }
+            } catch (e: Throwable) {
+                main.post {
+                    dismissProgressDialog()
+                    showAlertText(getString(R.string.dedup_failed_title), getString(R.string.dedup_failed, e.message ?: e.javaClass.simpleName))
                 }
             }
         }

@@ -144,11 +144,11 @@
     <string name="backup_import_progress_message">パスワードでバックアップファイルを開いています。</string>
     <string name="backup_import_wrong_password">パスワードが違うか、バックアップファイルが壊れています。</string>
     <string name="backup_import_confirm_title">バックアップを読み込む</string>
-    <string name="backup_import_confirm_message">メモ%1$d件と写真%2$d枚を読み込みます。同じメモがあればバックアップ内容で上書きします。</string>
+    <string name="backup_import_confirm_message">メモ%1$d件と写真%2$d枚を読み込みます。すでにあるメモは追加せず、より新しく編集された同じメモだけバックアップの内容で更新します。</string>
     <string name="backup_restore">復元</string>
     <string name="backup_restore_progress_title">バックアップを復元中...</string>
     <string name="backup_restore_progress_message">メモと写真をこの端末の金庫に再暗号化して保存しています。</string>
-    <string name="backup_import_success">メモ%1$d件を読み込みました。</string>
+    <string name="backup_import_success">読み込み完了：新しいメモ %1$d件を追加、重複 %2$d件をスキップ</string>
     <string name="backup_import_failed">バックアップの読み込みに失敗しました：%1$s</string>
     <string name="backup_import_empty">バックアップファイルにメモがありません。</string>
     <string name="backup_export_empty_title">空のバックアップは保存されませんでした</string>
@@ -364,4 +364,20 @@
     <string name="list_drag_handle_desc">⠿ ドラッグして並び替え</string>
     <string name="list_reorder_up_desc">1つ上へ移動</string>
     <string name="list_reorder_down_desc">1つ下へ移動</string>
+    <!-- v1.5.5: バックアップ重複防止・同じIDの新しい内容を反映・重複メモの整理 -->
+    <string name="backup_import_success_updated">読み込み完了：新しいメモ %1$d件を追加、更新されたメモ %2$d件を反映、重複 %3$d件をスキップ</string>
+    <string name="backup_import_all_duplicates">新しいメモはありません。%1$d件はすべて保存済みのメモのためスキップしました。</string>
+    <string name="settings_dedup_memos">🧹 重複メモを整理</string>
+    <string name="dedup_scan_title">重複メモを確認中...</string>
+    <string name="dedup_scan_message">金庫のメモを内容で比較しています。</string>
+    <string name="dedup_none_title">重複メモの整理</string>
+    <string name="dedup_none">重複したメモはありません。</string>
+    <string name="dedup_confirm_title">重複メモの整理</string>
+    <string name="dedup_confirm_message">内容がまったく同じ重複メモ %1$d件を整理しますか？\n最も早く保存された（またはより新しく編集された）元の1件だけを残し、ロックされたメモも内容で安全に比較します。</string>
+    <string name="dedup_confirm_positive">整理</string>
+    <string name="dedup_progress_title">重複メモを整理中...</string>
+    <string name="dedup_progress_message">重複メモと写真ファイルを金庫から削除しています。</string>
+    <string name="dedup_done">重複メモ %1$d件を整理しました。</string>
+    <string name="dedup_failed_title">重複メモの整理に失敗</string>
+    <string name="dedup_failed">重複メモを整理できませんでした：%1$s</string>
 </resources>

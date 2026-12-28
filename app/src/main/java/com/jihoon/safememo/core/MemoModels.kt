@@ -81,5 +81,10 @@ data class ArchiveData(
     val memos: List<MemoRecord>,
     val photos: List<ArchivePhoto>,
     /** v1.3.0+: 카테고리 그룹. v1.0.0~v1.2.0 백업에는 없으므로 기본값은 빈 목록 */
-    val tagGroups: List<TagGroup> = emptyList()
+    val tagGroups: List<TagGroup> = emptyList(),
+    /**
+     * v1.5.5: 사용자가 끌어서 정한 메모 순서(vault/memo_order.enc). SMEMOAR6 백업에만 들어간다.
+     * v1.0.0~v1.5.4 백업(SMEMOAR1~5)에는 없으므로 기본값은 빈 목록(기본 정렬).
+     */
+    val memoOrder: List<String> = emptyList()
 )
