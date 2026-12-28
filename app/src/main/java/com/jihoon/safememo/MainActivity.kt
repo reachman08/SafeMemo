@@ -5,6 +5,7 @@ import android.app.LocaleManager
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Outline
@@ -27,6 +28,7 @@ import android.view.ViewOutlineProvider
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
@@ -49,6 +51,8 @@ import com.jihoon.safememo.core.MemoRecord
 import com.jihoon.safememo.core.PhotoRef
 import com.jihoon.safememo.core.PinHasher
 import com.jihoon.safememo.core.PinKeypad
+import com.jihoon.safememo.core.TagGroup
+import com.jihoon.safememo.core.TagGroups
 import com.jihoon.safememo.core.UpdateSecurity
 import com.jihoon.safememo.core.WrongBackupPasswordException
 import java.io.ByteArrayOutputStream
@@ -84,6 +88,7 @@ class MainActivity : FragmentActivity() {
         private const val SCREEN_VIEWER = "viewer"
         private const val SCREEN_SETTINGS = "settings"
         private const val SCREEN_CHANGE_PIN = "changepin"
+        private const val SCREEN_TAG_GROUPS = "taggroups"
 
         private const val MAX_PICK = 10
         private const val MAX_ATTEMPTS = 5
@@ -123,8 +128,12 @@ class MainActivity : FragmentActivity() {
 
     // 데이터
     private val memos = mutableListOf<MemoRecord>()
+    /** v1.3.0+ 카테고리 그룹 (메모의 태그는 건드리지 않고 이름만 묶어 둔다. 암호화 파일 vault/tag_groups.enc) */
+    private val tagGroups = mutableListOf<TagGroup>()
     private var searchQuery = ""
     private var activeTag: String? = null
+    /** 현재 목록에 걸러 보여 주는 카테고리 그룹 ID (null 이면 그룹 필터 없음) */
+    private var activeGroupId: String? = null
     private val thumbCache = HashMap<String, Bitmap>()
     private val thumbLoading = HashSet<String>()
 
@@ -336,6 +345,7 @@ class MainActivity : FragmentActivity() {
             SCREEN_VIEWER -> closeViewer()
             SCREEN_SETTINGS -> showList()
             SCREEN_CHANGE_PIN -> showSettings()
+            SCREEN_TAG_GROUPS -> showSettings()
             SCREEN_LIST -> {
                 if (prefs.appLockEnabled) lockNow()
                 @Suppress("DEPRECATION")
@@ -493,6 +503,8 @@ class MainActivity : FragmentActivity() {
         editorLockValue = null
         editorPhotosHeader = null; editorPhotosContainer = null; editorSaveBtn = null
         memos.clear()
+        tagGroups.clear()
+        activeGroupId = null
         clearThumbCache()
         recycleViewerBitmap()
         activeLongDialog = null
@@ -533,6 +545,11 @@ class MainActivity : FragmentActivity() {
             } catch (_: Throwable) {
                 emptyList()
             }
+            val loadedGroups = try {
+                vault.loadTagGroups()
+            } catch (_: Throwable) {
+                emptyList()
+            }
             try {
                 vault.deleteOrphanPhotos(loaded.flatMap { it.photoIds }.toSet())
             } catch (_: Throwable) {
@@ -541,7 +558,13 @@ class MainActivity : FragmentActivity() {
                 if (!Session.unlocked) return@post
                 memos.clear()
                 memos.addAll(loaded)
-                if (currentScreen == SCREEN_LIST) refreshList()
+                tagGroups.clear()
+                tagGroups.addAll(loadedGroups)
+                when (currentScreen) {
+                    SCREEN_LIST -> refreshList()
+                    SCREEN_SETTINGS -> showSettings()
+                    SCREEN_TAG_GROUPS -> showTagGroups()
+                }
             }
         }
     }
@@ -1122,55 +1145,96 @@ class MainActivity : FragmentActivity() {
                 rounded(if (active) pal.accent else pal.chip, 18f, if (active) null else pal.border, 1f),
                 pal.ripple
             )
-            setPadding(dp(14), dp(8), dp(14), dp(8))
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            gravity = Gravity.CENTER
+            minHeight = dp(44)
             isClickable = true
             isFocusable = true
             setOnClickListener { onClick() }
+        }
+
+    /** v1.3.0: 카테고리 그룹 칩 — 카테고리 칩과 구분되는 강조 테두리·📁 아이콘 (길게 누르면 편집) */
+    private fun groupChip(group: TagGroup, active: Boolean, onClick: () -> Unit): TextView =
+        tv("📁 ${group.name}", 14f, if (active) pal.onAccent else pal.accent, true, Gravity.CENTER).apply {
+            background = rippleBg(
+                rounded(if (active) pal.accent else pal.chip, 12f, if (active) null else pal.accent, 1.5f),
+                pal.ripple
+            )
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            gravity = Gravity.CENTER
+            minHeight = dp(44)
+            contentDescription = getString(R.string.tag_group_chip_desc, group.name)
+            isClickable = true
+            isFocusable = true
+            isLongClickable = true
+            setOnClickListener { onClick() }
+            setOnLongClickListener {
+                showTagGroupDialog(group)
+                true
+            }
+        }
+
+    /** v1.3.0: '+ 그룹' — 왼손잡이가 바로 닿는 필터 바 맨 왼쪽의 새 그룹 버튼 */
+    private fun addGroupChip(): TextView =
+        tv(getString(R.string.list_tag_add_group), 14f, pal.accent, true, Gravity.CENTER).apply {
+            background = rippleBg(rounded(pal.surface, 14f, pal.accent, 1.5f), pal.ripple)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            gravity = Gravity.CENTER
+            minHeight = dp(44)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { showTagGroupDialog(null) }
         }
 
     private fun refreshList() {
         val host = listCardsHost ?: return
         host.removeAllViews()
 
-        // 잠긴 메모(비밀 메모·개별 비밀번호)의 태그는 목록 필터 칩에도 노출하지 않는다
-        val allTags = memos.filter { !it.isLocked }.flatMap { it.tags }.distinct().sorted()
+        val now = System.currentTimeMillis()
+        val quickActive = MemoLock.isSessionActive(Session.quickUnlockedUntilMs, now)
+
+        // 잠긴 메모(비밀 메모·개별 비밀번호)의 태그는 빠른 확인(10분) 중이 아니면 필터 칩에도 노출하지 않는다
+        val allTags = TagGroups.visibleTags(memos, quickActive)
         if (activeTag != null && activeTag !in allTags) activeTag = null
+        if (activeGroupId != null && tagGroups.none { it.id == activeGroupId }) activeGroupId = null
+        val activeGroup = tagGroups.firstOrNull { it.id == activeGroupId }
         val tagRow = listTagRow
         if (tagRow != null) {
             tagRow.removeAllViews()
-            if (allTags.isNotEmpty()) {
-                listTagScroll?.visibility = View.VISIBLE
-                val allChip = chip(getString(R.string.list_tag_all), activeTag == null) {
+            // '+ 그룹' 이 항상 왼쪽에 보이도록 필터 바를 항상 보여 준다
+            listTagScroll?.visibility = View.VISIBLE
+            tagRow.addView(addGroupChip(), lpWrap().also { it.setMargins(dp(4), dp(4), dp(4), dp(4)) })
+            if (allTags.isNotEmpty() || tagGroups.isNotEmpty()) {
+                val allChip = chip(getString(R.string.list_tag_all), activeTag == null && activeGroupId == null) {
                     activeTag = null
+                    activeGroupId = null
                     refreshList()
                 }
                 tagRow.addView(allChip, lpWrap().also { it.setMargins(dp(4), dp(4), dp(4), dp(4)) })
-                for (t in allTags) {
-                    val c = chip("#$t", activeTag == t) {
-                        activeTag = if (activeTag == t) null else t
+                for (g in tagGroups) {
+                    val c = groupChip(g, activeGroupId == g.id) {
+                        activeGroupId = if (activeGroupId == g.id) null else g.id
+                        activeTag = null
                         refreshList()
                     }
                     tagRow.addView(c, lpWrap().also { it.setMargins(dp(4), dp(4), dp(4), dp(4)) })
                 }
-            } else {
-                listTagScroll?.visibility = View.GONE
+                for (t in allTags) {
+                    val c = chip("#$t", activeTag == t) {
+                        activeTag = if (activeTag == t) null else t
+                        activeGroupId = null
+                        refreshList()
+                    }
+                    tagRow.addView(c, lpWrap().also { it.setMargins(dp(4), dp(4), dp(4), dp(4)) })
+                }
             }
         }
 
         val q = searchQuery.trim()
-        val filtered = memos.filter { m ->
-            if (m.isLocked) {
-                // 잠긴 메모: 제목으로만 검색되고 태그 필터는 적용하지 않음(내용 노출 방지)
-                q.isEmpty() || m.title.contains(q, true)
-            } else {
-                (activeTag == null || activeTag in m.tags) &&
-                    (q.isEmpty() || m.title.contains(q, true) || m.body.contains(q, true) ||
-                        m.tags.any { it.contains(q, true) })
-            }
-        }.sortedWith(compareByDescending<MemoRecord> { it.pinned }.thenByDescending { it.updatedAt })
+        // 잠긴 메모의 태그는 필터로 드러나지 않는다 — 빠른 확인(10분) 중일 때만 잠긴 메모도 태그·그룹으로 걸린다
+        val filtered = TagGroups.filter(memos, activeTag, activeGroup, q, quickActive)
+            .sortedWith(compareByDescending<MemoRecord> { it.pinned }.thenByDescending { it.updatedAt })
 
-        val now = System.currentTimeMillis()
-        val quickActive = MemoLock.isSessionActive(Session.quickUnlockedUntilMs, now)
         listCountLabel?.text = when {
             memos.isEmpty() -> ""
             quickActive -> getString(
@@ -1184,7 +1248,7 @@ class MainActivity : FragmentActivity() {
         scheduleQuickTick(quickActive, now)
 
         if (filtered.isEmpty()) {
-            val msg = if (memos.isEmpty() && q.isEmpty() && activeTag == null) {
+            val msg = if (memos.isEmpty() && q.isEmpty() && activeTag == null && activeGroup == null) {
                 getString(R.string.list_empty)
             } else {
                 getString(R.string.list_no_results)
@@ -2818,6 +2882,311 @@ class MainActivity : FragmentActivity() {
         if (cb != null) cb() else showList()
     }
 
+    // ---------------------------------------------------------------- category groups (v1.3.0)
+
+    /** 그룹 목록을 작업 스레드에서 암호화 저장(vault/tag_groups.enc)하고 메모리 목록을 갱신 */
+    private fun commitTagGroups(next: List<TagGroup>, onDone: () -> Unit) {
+        worker.execute {
+            try {
+                vault.saveTagGroups(next)
+            } catch (e: Throwable) {
+                main.post {
+                    showAlertText(getString(R.string.editor_save_failed, e.message ?: e.javaClass.simpleName))
+                }
+                return@execute
+            }
+            main.post {
+                if (!Session.unlocked) return@post
+                tagGroups.clear()
+                tagGroups.addAll(next)
+                onDone()
+            }
+        }
+    }
+
+    /** v1.3.0: 카테고리 그룹 관리 화면 (설정 → 카테고리 그룹 관리) */
+    private fun showTagGroups() {
+        currentScreen = SCREEN_TAG_GROUPS
+        clearModalPinState()
+        screenHost.removeAllViews()
+
+        val root = FrameLayout(this).apply { setBackgroundColor(pal.bg) }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(10), dp(8), dp(6))
+        }
+        val backBtn = iconBtn("←", getString(R.string.common_back))
+        backBtn.setOnClickListener { showSettings() }
+        header.addView(backBtn, square(dp(46)))
+        header.addView(
+            tv(getString(R.string.tag_groups_title), 22f, pal.text, true),
+            LinearLayout.LayoutParams(0, WRAP, 1f).also { it.marginStart = dp(6) }
+        )
+        col.addView(header)
+
+        val scroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = false }
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(110))
+        }
+        if (tagGroups.isEmpty()) {
+            val empty = tv(getString(R.string.tag_groups_empty), 17f, pal.textSecondary, false, Gravity.CENTER).apply {
+                setLineSpacing(0f, 1.3f)
+            }
+            list.addView(empty, lpMatch().also { it.topMargin = dp(70) })
+        } else {
+            for (g in tagGroups) {
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = rippleBg(rounded(pal.surface, 16f, pal.border, 1f), pal.ripple)
+                    setPadding(dp(16), dp(14), dp(12), dp(14))
+                    isClickable = true
+                    isFocusable = true
+                    contentDescription = getString(R.string.tag_groups_edit_desc) + " " + g.name
+                    setOnClickListener { showTagGroupDialog(g) }
+                }
+                val textCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                textCol.addView(
+                    tv("📁 ${g.name}", 18f, pal.text, true).apply {
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    },
+                    lpMatch()
+                )
+                val preview = if (g.tags.isEmpty()) getString(R.string.tag_groups_tags_none)
+                else g.tags.joinToString("  ") { "#$it" }
+                textCol.addView(
+                    tv(preview, 15f, pal.accent, true).apply { setLineSpacing(0f, 1.15f) },
+                    lpMatch().also { it.topMargin = dp(4) }
+                )
+                card.addView(textCol, LinearLayout.LayoutParams(0, WRAP, 1f))
+                card.addView(tv("›", 22f, pal.textTertiary))
+                list.addView(card, lpMatch().also { it.bottomMargin = dp(10) })
+            }
+        }
+        scroll.addView(list, ViewGroup.LayoutParams(MATCH, WRAP))
+        col.addView(scroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        root.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
+
+        // 왼손잡이 배려: '+ 새 그룹' 은 왼쪽 아래
+        val newBtn = btn(
+            getString(R.string.tag_groups_new),
+            rippleBg(rounded(pal.accent, 18f), rippleOnAccent()),
+            pal.onAccent, 18f, 56
+        ).apply {
+            elevation = dp(6).toFloat()
+            setPadding(dp(24), 0, dp(24), 0)
+            setOnClickListener { showTagGroupDialog(null) }
+        }
+        root.addView(newBtn, FrameLayout.LayoutParams(WRAP, dp(56), Gravity.BOTTOM or Gravity.START).also {
+            it.setMargins(dp(18), 0, 0, dp(22))
+        })
+
+        screenHost.addView(root)
+    }
+
+    /** v1.3.0: 카테고리 그룹 만들기/편집 대화상자 (existing == null 이면 새 그룹) */
+    private fun showTagGroupDialog(existing: TagGroup?) {
+        val editing = existing != null
+        // 체크박스에 보여 줄 카테고리: 보이는 메모의 태그 + 이 그룹에 이미 들어 있던 태그
+        // (잠긴 메모의 태그는 빠른 확인 10분 중일 때만 보인다)
+        val ordered = LinkedHashMap<String, String>() // 소문자 키 → 화면에 보여 줄 표기
+        for (t in TagGroups.visibleTags(memos, isQuickUnlocked())) {
+            val n = TagGroups.normalizeTag(t)
+            if (n.isNotEmpty()) ordered.putIfAbsent(n.lowercase(Locale.ROOT), n)
+        }
+        existing?.tags?.forEach { raw ->
+            val n = TagGroups.normalizeTag(raw)
+            if (n.isNotEmpty()) ordered.putIfAbsent(n.lowercase(Locale.ROOT), n)
+        }
+        val checkedKeys = LinkedHashSet<String>()
+        existing?.tags?.forEach { raw ->
+            val n = TagGroups.normalizeTag(raw)
+            if (n.isNotEmpty()) checkedKeys.add(n.lowercase(Locale.ROOT))
+        }
+
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(8), dp(22), dp(8))
+        }
+        val nameEt = EditText(this).apply {
+            hint = getString(R.string.tag_group_name_hint)
+            setHintTextColor(pal.textTertiary)
+            setTextColor(pal.text)
+            textSize = 17f
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT
+            background = rounded(pal.surface2, 12f, pal.border, 1f)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setText(existing?.name ?: "")
+            setSelection(text.length)
+        }
+        col.addView(nameEt, lpMatch())
+
+        col.addView(
+            tv(getString(R.string.tag_group_tags_label), 14f, pal.textSecondary, true)
+                .also { it.setPadding(dp(2), dp(14), dp(2), dp(4)) },
+            lpMatch()
+        )
+
+        val checksHost = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val checks = HashMap<String, CheckBox>()
+        val emptyHint = tv(getString(R.string.tag_group_tags_empty), 14f, pal.textTertiary).apply {
+            setLineSpacing(0f, 1.2f)
+            setPadding(dp(2), dp(4), dp(2), dp(4))
+        }
+        checksHost.addView(emptyHint, lpMatch())
+
+        val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+        val tint = ColorStateList(states, intArrayOf(pal.accent, pal.textTertiary))
+
+        fun addCheck(key: String, label: String, checked: Boolean) {
+            val cb = CheckBox(this).apply {
+                text = "#$label"
+                textSize = 17f
+                setTextColor(pal.text)
+                buttonTintList = tint
+                isChecked = checked
+                minHeight = dp(48)
+                setPadding(dp(6), dp(4), dp(6), dp(4))
+                setOnCheckedChangeListener { _, isChecked ->
+                    if (isChecked) checkedKeys.add(key) else checkedKeys.remove(key)
+                }
+            }
+            checks[key] = cb
+            checksHost.addView(cb, lpMatch())
+        }
+        for ((key, label) in ordered) addCheck(key, label, key in checkedKeys)
+
+        fun refreshEmptyHint() {
+            emptyHint.visibility = if (checks.isEmpty()) View.VISIBLE else View.GONE
+        }
+        refreshEmptyHint()
+        col.addView(checksHost, lpMatch())
+
+        // 새 카테고리 추가 — 그룹을 만들면서 바로 새 카테고리 이름을 넣을 수 있다 (예: A목록, C목록)
+        val addRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val newTagEt = EditText(this).apply {
+            hint = getString(R.string.tag_group_new_tag_hint)
+            setHintTextColor(pal.textTertiary)
+            setTextColor(pal.text)
+            textSize = 16f
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT
+            background = rounded(pal.surface2, 12f, pal.border, 1f)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+        addRow.addView(newTagEt, LinearLayout.LayoutParams(0, WRAP, 1f))
+        val addBtn = btn(
+            getString(R.string.tag_group_add_tag_btn),
+            rippleBg(rounded(pal.accent, 12f), rippleOnAccent()),
+            pal.onAccent, 15f, 46
+        ).apply {
+            setPadding(dp(18), 0, dp(18), 0)
+            setOnClickListener {
+                val n = TagGroups.normalizeTag(newTagEt.text.toString())
+                if (n.isEmpty()) return@setOnClickListener
+                val key = n.lowercase(Locale.ROOT)
+                val cb = checks[key]
+                if (cb != null) {
+                    cb.isChecked = true
+                } else {
+                    ordered[key] = n
+                    addCheck(key, n, true)
+                    refreshEmptyHint()
+                }
+                newTagEt.setText("")
+            }
+        }
+        addRow.addView(addBtn, lpWrap().also { it.marginStart = dp(8) })
+        col.addView(addRow, lpMatch().also { it.topMargin = dp(14) })
+
+        val scroll = ScrollView(this).apply {
+            addView(col, ViewGroup.LayoutParams(MATCH, WRAP))
+        }
+
+        val builder = AlertDialog.Builder(this)
+            .setTitle(if (editing) R.string.tag_group_dialog_edit_title else R.string.tag_group_dialog_new_title)
+            .setView(scroll)
+            .setPositiveButton(R.string.action_save, null)
+            .setNegativeButton(R.string.common_cancel, null)
+        if (editing) builder.setNeutralButton(R.string.tag_group_delete_btn, null)
+        val dlg = builder.create()
+        val afterChange: () -> Unit = {
+            when (currentScreen) {
+                SCREEN_LIST -> refreshList()
+                SCREEN_TAG_GROUPS -> showTagGroups()
+            }
+        }
+        dlg.setOnShowListener {
+            dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val name = TagGroups.normalizeName(nameEt.text.toString())
+                if (name.isEmpty()) {
+                    nameEt.error = getString(R.string.tag_group_name_required)
+                    nameEt.requestFocus()
+                    return@setOnClickListener
+                }
+                // 체크한 카테고리 (화면에 보여 준 순서대로)
+                val selected = ordered.entries.filter { checkedKeys.contains(it.key) }.map { it.value }
+                if (selected.isEmpty()) {
+                    showToast(R.string.tag_group_need_tags)
+                    return@setOnClickListener
+                }
+                val group = if (existing != null) TagGroups.withChanges(existing, name, selected)
+                else TagGroups.create(name, selected, UUID.randomUUID().toString())
+                val next = tagGroups.toMutableList()
+                val idx = next.indexOfFirst { it.id == group.id }
+                if (idx >= 0) next[idx] = group else next.add(group)
+                try {
+                    dlg.dismiss()
+                } catch (_: Throwable) {
+                }
+                commitTagGroups(next) {
+                    showToast(R.string.tag_group_saved)
+                    afterChange()
+                }
+            }
+            if (existing != null) {
+                val delBtn = dlg.getButton(AlertDialog.BUTTON_NEUTRAL)
+                delBtn.setTextColor(pal.danger)
+                delBtn.setOnClickListener { confirmDeleteTagGroup(existing, dlg, afterChange) }
+            }
+        }
+        dlg.setOnDismissListener { shownDialogs.remove(dlg) }
+        dlg.show()
+        shownDialogs.add(dlg)
+    }
+
+    /** v1.3.0: 그룹 삭제 확인 — 그룹만 지우고 메모·태그는 그대로 라고 분명히 알린다 */
+    private fun confirmDeleteTagGroup(group: TagGroup, parent: AlertDialog, afterChange: () -> Unit) {
+        val dlg = AlertDialog.Builder(this)
+            .setTitle(R.string.tag_group_delete_confirm_title)
+            .setMessage(getString(R.string.tag_group_delete_confirm_msg, group.name))
+            .setPositiveButton(R.string.tag_group_delete_btn) { _, _ ->
+                val next = TagGroups.without(tagGroups.toList(), group.id)
+                try {
+                    parent.dismiss()
+                } catch (_: Throwable) {
+                }
+                commitTagGroups(next) {
+                    if (activeGroupId == group.id) activeGroupId = null
+                    showToast(R.string.tag_group_deleted)
+                    afterChange()
+                }
+            }
+            .setNegativeButton(R.string.common_cancel, null)
+            .create()
+        dlg.show()
+        track(dlg)
+    }
+
     // ---------------------------------------------------------------- settings
 
     private fun sectionHeader(text: String): TextView =
@@ -3025,6 +3394,16 @@ class MainActivity : FragmentActivity() {
             lpMatch().also { it.topMargin = dp(8) }
         )
 
+        // ---- 카테고리 그룹 (v1.3.0)
+        col.addView(sectionHeader(getString(R.string.settings_section_groups)))
+        col.addView(
+            rowButton(
+                getString(R.string.settings_tag_groups),
+                getString(R.string.settings_tag_groups_count, tagGroups.size)
+            ) { showTagGroups() },
+            lpMatch().also { it.topMargin = dp(8) }
+        )
+
         // ---- 암호화 백업 (Google 드라이브 / BeeFiles)
         col.addView(sectionHeader(getString(R.string.settings_section_backup)))
         col.addView(rowButton(getString(R.string.settings_backup_export)) { exportBackupFlow(shareInstead = false) })
@@ -3203,13 +3582,14 @@ class MainActivity : FragmentActivity() {
         if (password == null || password.isEmpty()) return
         val name = newBackupFileName()
         val snapshot = memos.toList()
+        val groupsSnapshot = tagGroups.toList()
         showProgressDialog(getString(R.string.backup_export_progress_title), getString(R.string.backup_export_progress_message))
         worker.execute {
             try {
                 val dir = File(cacheDir, "backup").apply { mkdirs() }
                 dir.listFiles()?.forEach { it.delete() }
                 val file = File(dir, name)
-                val blob = buildEncryptedBackup(snapshot, password)
+                val blob = buildEncryptedBackup(snapshot, groupsSnapshot, password)
                 file.outputStream().use { out ->
                     out.write(blob)
                     out.flush()
@@ -3254,8 +3634,8 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    /** 메모(암호화된 사진 + 설명 포함)를 평문 아카이브로 모아 백업 비밀번호로 AES-256-GCM 암호화 */
-    private fun buildEncryptedBackup(snapshot: List<MemoRecord>, password: CharArray): ByteArray {
+    /** 메모(암호화된 사진 + 설명 포함)와 카테고리 그룹(v1.3.0+)을 평문 아카이브로 모아 백업 비밀번호로 AES-256-GCM 암호화 */
+    private fun buildEncryptedBackup(snapshot: List<MemoRecord>, groupsSnapshot: List<TagGroup>, password: CharArray): ByteArray {
         try {
             val photos = ArrayList<ArchivePhoto>()
             val memosOut = ArrayList<MemoRecord>()
@@ -3272,7 +3652,7 @@ class MainActivity : FragmentActivity() {
                 }
                 memosOut.add(if (kept.size == m.photos.size) m else m.copy(photos = kept))
             }
-            val archive = ArchiveCodec.encodeArchive(ArchiveData(memosOut, photos))
+            val archive = ArchiveCodec.encodeArchive(ArchiveData(memosOut, photos, groupsSnapshot))
             return BackupCrypto.encrypt(archive, password, BackupCrypto.DEFAULT_ITERATIONS)
         } finally {
             password.fill('\u0000')
@@ -3284,10 +3664,11 @@ class MainActivity : FragmentActivity() {
         pendingBackupPassword = null
         if (password == null || password.isEmpty()) return
         val snapshot = memos.toList()
+        val groupsSnapshot = tagGroups.toList()
         showProgressDialog(getString(R.string.backup_export_progress_title), getString(R.string.backup_export_progress_message))
         worker.execute {
             try {
-                val blob = buildEncryptedBackup(snapshot, password)
+                val blob = buildEncryptedBackup(snapshot, groupsSnapshot, password)
                 val out = contentResolver.openOutputStream(uri, "wt")
                     ?: throw IllegalStateException("cannot open output")
                 out.use {
@@ -3377,7 +3758,7 @@ class MainActivity : FragmentActivity() {
                 main.post {
                     dismissProgressDialog()
                     pendingImportBytes = null
-                    if (archive.memos.isEmpty() && archive.photos.isEmpty()) {
+                    if (archive.memos.isEmpty() && archive.photos.isEmpty() && archive.tagGroups.isEmpty()) {
                         showAlertText(getString(R.string.backup_import_empty))
                     } else {
                         confirmRestore(archive)
@@ -3402,9 +3783,14 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun confirmRestore(archive: ArchiveData) {
+        val base = getString(R.string.backup_import_confirm_message, archive.memos.size, archive.photos.size)
+        // v1.3.0: 그룹이 들어 있는 백업이면 그룹도 함께 복원된다고 알려 준다 (옛 백업은 기존 그룹을 건드리지 않는다)
+        val msg = if (archive.tagGroups.isNotEmpty()) {
+            base + "\n\n" + getString(R.string.backup_import_confirm_groups, archive.tagGroups.size)
+        } else base
         val dlg = AlertDialog.Builder(this)
             .setTitle(R.string.backup_import_confirm_title)
-            .setMessage(getString(R.string.backup_import_confirm_message, archive.memos.size, archive.photos.size))
+            .setMessage(msg)
             .setPositiveButton(R.string.backup_restore) { _, _ -> runRestore(archive) }
             .setNegativeButton(R.string.common_cancel, null)
             .create()
@@ -3422,10 +3808,19 @@ class MainActivity : FragmentActivity() {
                 val existing = vault.loadMemos()
                 val merged = ArchiveMerger.merge(existing, safeMemos)
                 for (m in safeMemos) vault.saveMemo(m)
+                // v1.3.0: 카테고리 그룹 복원 — 옛 백업(v1.0~v1.2)에는 그룹이 없으므로 기존 그룹을 그대로 둔다
+                val incomingGroups = archive.tagGroups.filter { TagGroups.isValidId(it.id) && it.name.isNotBlank() }
+                val existingGroups = vault.loadTagGroups()
+                val mergedGroups = TagGroups.merge(existingGroups, incomingGroups)
+                if (incomingGroups.isNotEmpty()) vault.saveTagGroups(mergedGroups)
                 main.post {
                     dismissProgressDialog()
                     memos.clear()
                     memos.addAll(merged)
+                    if (incomingGroups.isNotEmpty()) {
+                        tagGroups.clear()
+                        tagGroups.addAll(mergedGroups)
+                    }
                     showToast(getString(R.string.backup_import_success, safeMemos.size))
                     showList()
                 }

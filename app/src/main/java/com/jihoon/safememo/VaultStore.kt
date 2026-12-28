@@ -6,6 +6,8 @@ import android.security.keystore.KeyProperties
 import com.jihoon.safememo.core.AesGcm
 import com.jihoon.safememo.core.ArchiveCodec
 import com.jihoon.safememo.core.MemoRecord
+import com.jihoon.safememo.core.TagGroup
+import com.jihoon.safememo.core.TagGroups
 import java.io.File
 import java.security.KeyStore
 import javax.crypto.KeyGenerator
@@ -19,6 +21,8 @@ import javax.crypto.SecretKey
  *   AAD = "memo:<id>" 로 묶어 파일을 다른 ID 로 바꿔치기하면 복호화가 거부된다.
  * - 사진: vault/photos/<id>.enc — 사진 바이트를 AES-256-GCM 암호화. AAD = "photo:<id>".
  *   복호화는 메모리에서만 하며 갤러리/공용 저장소에 절대 쓰지 않는다.
+ * - 카테고리 그룹(v1.3.0+): vault/tag_groups.enc — 그룹 목록(ArchiveCodec.encodeTagGroups)을
+ *   AES-256-GCM 암호화. AAD = "tag_groups". 그룹 이름·카테고리 이름도 암호문으로만 저장된다.
  * - 모든 파일은 매번 새 무작위 IV 로 암호화되고, 임시 파일에 쓴 뒤 원자적으로 교체한다.
  */
 class VaultStore(context: Context) {
@@ -27,6 +31,7 @@ class VaultStore(context: Context) {
     private val vaultDir = File(context.filesDir, "vault")
     private val memoDir = File(vaultDir, "memos").apply { mkdirs() }
     private val photoDir = File(vaultDir, "photos").apply { mkdirs() }
+    private val tagGroupsFile = File(vaultDir, "tag_groups.enc")
 
     private fun keyStore(): KeyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
@@ -51,6 +56,7 @@ class VaultStore(context: Context) {
 
     private fun aadMemo(id: String): ByteArray = "memo:$id".toByteArray(Charsets.UTF_8)
     private fun aadPhoto(id: String): ByteArray = "photo:$id".toByteArray(Charsets.UTF_8)
+    private fun aadTagGroups(): ByteArray = "tag_groups".toByteArray(Charsets.UTF_8)
 
     private fun memoFile(id: String) = File(memoDir, "$id.enc")
     private fun photoFile(id: String) = File(photoDir, "$id.enc")
@@ -137,15 +143,35 @@ class VaultStore(context: Context) {
         }
     }
 
+    // ---------- 카테고리 그룹 (v1.3.0+) ----------
+
+    fun saveTagGroups(groups: List<TagGroup>) {
+        val plain = ArchiveCodec.encodeTagGroups(groups)
+        val blob = AesGcm.encrypt(getOrCreateKey(), plain, aadTagGroups())
+        writeAtomic(tagGroupsFile, blob)
+    }
+
+    /** 저장된 그룹 목록. 파일이 없거나(v1.2.0 이하에서 업데이트) 손상되었으면 빈 목록. */
+    fun loadTagGroups(): List<TagGroup> {
+        if (!tagGroupsFile.isFile) return emptyList()
+        return try {
+            val plain = AesGcm.decrypt(getOrCreateKey(), tagGroupsFile.readBytes(), aadTagGroups())
+            TagGroups.normalizeAll(ArchiveCodec.decodeTagGroups(plain))
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
     fun clearAllData() {
         memoDir.listFiles()?.forEach { it.delete() }
         photoDir.listFiles()?.forEach { it.delete() }
+        tagGroupsFile.delete()
     }
 
     companion object {
         const val ALIAS = "safememo_master_key_v1"
 
-        /** 파일 이름으로 쓰이는 ID 안전성 검사 (경로 이탈 차단) */
+        /** 파일 이름으로 쓰이는 ID 안전성 검사 (경로 이탈 차단) — 카테고리 그룹 ID 도 같은 규칙 */
         fun isSafeId(id: String): Boolean {
             if (id.isEmpty() || id.length > 64) return false
             if (id.contains("..")) return false

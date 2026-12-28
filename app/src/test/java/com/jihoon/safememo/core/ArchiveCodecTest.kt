@@ -436,4 +436,44 @@ class ArchiveCodecTest {
         bytes[bytes.size - 1] = 99
         assertThrows(ArchiveFormatException::class.java) { ArchiveCodec.decodeMemo(bytes) }
     }
+
+    // ---------- v1.3.0: 카테고리 그룹(백업 아카이브 SMEMOAR4) ----------
+
+    @Test
+    fun archiveCodec_roundTrip_tagGroupsThroughBackupCrypto() {
+        val groups = listOf(
+            TagGroup("group-ac", "중요", listOf("가족", "카드")),
+            TagGroup("group-all", "전체업무", listOf("가족", "travel"))
+        )
+        val archive = ArchiveData(
+            listOf(lockedMemo(), memo2),
+            listOf(ArchivePhoto("p1", "passport-front.jpg", "여권 앞면", byteArrayOf(1, 2, 3))),
+            groups
+        )
+        val bytes = ArchiveCodec.encodeArchive(archive)
+        assertEquals("SMEMOAR4", String(bytes, 0, 8, StandardCharsets.US_ASCII))
+        val blob = BackupCrypto.encrypt(bytes, "backup-pw-v130".toCharArray(), 12_000)
+        val decoded = ArchiveCodec.decodeArchive(BackupCrypto.decrypt(blob, "backup-pw-v130".toCharArray()))
+        assertEquals(archive.memos, decoded.memos)
+        assertEquals(groups, decoded.tagGroups)
+    }
+
+    @Test
+    fun archiveCodec_legacyV1AndV2Backups_stillDecodeWithEmptyTagGroups() {
+        val photos = listOf(ArchivePhoto("p1", "a.jpg", "설명", byteArrayOf(1, 2)))
+        val v1 = ArchiveCodec.decodeArchive(legacyEncodeArchive(listOf(memo1, memo2), photos))
+        assertEquals(listOf(memo1, memo2), v1.memos)
+        assertTrue(v1.tagGroups.isEmpty())
+        val v2 = ArchiveCodec.decodeArchive(legacyEncodeArchiveV2(listOf(lockedMemo(), memo2), photos))
+        assertEquals(listOf(lockedMemo(), memo2), v2.memos)
+        assertTrue(v2.tagGroups.isEmpty())
+    }
+
+    @Test
+    fun archiveCodec_backupWithoutTagGroupsInNewFormat_decodesToEmptyGroups() {
+        val archive = ArchiveData(listOf(memo1), emptyList())
+        val decoded = ArchiveCodec.decodeArchive(ArchiveCodec.encodeArchive(archive))
+        assertEquals(listOf(memo1), decoded.memos)
+        assertTrue(decoded.tagGroups.isEmpty())
+    }
 }

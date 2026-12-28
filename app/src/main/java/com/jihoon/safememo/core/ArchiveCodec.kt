@@ -24,6 +24,10 @@ class ArchiveFormatException(message: String) : Exception(message)
  * - v1.1.0 부터는 "SMEMO2" / "SMEMOAR2" 로 쓰고, 사진 목록 뒤에 잠금 필드를 덧붙인다.
  * - v1.2.0 부터는 "SMEMO3" / "SMEMOAR3" 로 쓰고, 잠금 필드 뒤에 비밀번호 형식(lockDigits) 정수를 덧붙인다.
  *   v1.0.0 · v1.1.0 파일/백업은 그대로 읽는다(형식은 '모름'으로 채운다).
+ * - v1.3.0 부터는 백업 아카이브만 "SMEMOAR4" 로 쓰고, 사진 목록 뒤에 카테고리 그룹 목록
+ *   { id, name, tags[] } 을 덧붙인다. 메모 파일 형식은 v1.2.0("SMEMO3") 그대로다.
+ *   v1.0.0~v1.2.0 백업(SMEMOAR1/2/3)은 그대로 읽고 그룹 목록은 빈 목록으로 채운다.
+ * - 카테고리 그룹 저장 파일(vault/tag_groups.enc 평문)은 "TAGGRP1" 매직을 쓴다.
  *
  * 문자열은 [4바이트 길이][UTF-8 바이트] 로 저장해 길이 제한(65535)을 피한다.
  */
@@ -34,6 +38,8 @@ object ArchiveCodec {
     private const val ARCHIVE_MAGIC_V1 = "SMEMOAR1"
     private const val ARCHIVE_MAGIC_V2 = "SMEMOAR2"
     private const val ARCHIVE_MAGIC_V3 = "SMEMOAR3"
+    private const val ARCHIVE_MAGIC_V4 = "SMEMOAR4"
+    private const val TAG_GROUPS_MAGIC_V1 = "TAGGRP1"
     private const val MAX_STRING_BYTES = 16 * 1024 * 1024
     private const val MAX_PHOTO_BYTES = 128 * 1024 * 1024
     private const val MAX_ITEMS = 200_000
@@ -175,6 +181,61 @@ object ArchiveCodec {
         )
     }
 
+    // ---------- 카테고리 그룹 (v1.3.0) ----------
+
+    private fun writeGroup(out: DataOutputStream, g: TagGroup) {
+        if (!TagGroups.isValidId(g.id)) throw ArchiveFormatException("그룹 ID가 올바르지 않습니다")
+        if (g.name.isBlank()) throw ArchiveFormatException("그룹 이름이 비어 있습니다")
+        if (g.tags.size > MAX_ITEMS) throw ArchiveFormatException("카테고리 개수가 올바르지 않습니다")
+        writeString(out, g.id)
+        writeString(out, g.name)
+        out.writeInt(g.tags.size)
+        for (t in g.tags) {
+            if (t.isBlank()) throw ArchiveFormatException("카테고리 이름이 비어 있습니다")
+            writeString(out, t)
+        }
+    }
+
+    private fun readGroups(r: Reader): List<TagGroup> {
+        val count = r.readIntChecked(MAX_ITEMS)
+        val groups = ArrayList<TagGroup>(minOf(count, 32))
+        repeat(count) {
+            val id = r.readString()
+            val name = r.readString()
+            if (!TagGroups.isValidId(id)) throw ArchiveFormatException("그룹 ID가 올바르지 않습니다")
+            if (name.isBlank()) throw ArchiveFormatException("그룹 이름이 비어 있습니다")
+            val tagCount = r.readIntChecked(MAX_ITEMS)
+            val tags = ArrayList<String>(minOf(tagCount, 32))
+            repeat(tagCount) {
+                val t = r.readString()
+                if (t.isBlank()) throw ArchiveFormatException("카테고리 이름이 비어 있습니다")
+                tags.add(t)
+            }
+            groups.add(TagGroup(id = id, name = name, tags = tags))
+        }
+        return groups
+    }
+
+    /** 카테고리 그룹 저장 파일(vault/tag_groups.enc 평문) 직렬화 */
+    fun encodeTagGroups(groups: List<TagGroup>): ByteArray {
+        if (groups.size > MAX_ITEMS) throw ArchiveFormatException("그룹 개수가 올바르지 않습니다")
+        val baos = ByteArrayOutputStream()
+        DataOutputStream(baos).use { out ->
+            out.write(TAG_GROUPS_MAGIC_V1.toByteArray(StandardCharsets.US_ASCII))
+            out.writeInt(groups.size)
+            for (g in groups) writeGroup(out, g)
+            out.flush()
+        }
+        return baos.toByteArray()
+    }
+
+    fun decodeTagGroups(bytes: ByteArray): List<TagGroup> {
+        if (bytes.size < TAG_GROUPS_MAGIC_V1.length) throw ArchiveFormatException("데이터가 잘렸거나 손상되었습니다")
+        val r = Reader(bytes)
+        r.readMagic(TAG_GROUPS_MAGIC_V1)
+        return readGroups(r)
+    }
+
     // ---------- 메모 1개 ----------
 
     fun encodeMemo(memo: MemoRecord): ByteArray {
@@ -200,7 +261,7 @@ object ArchiveCodec {
     fun encodeArchive(data: ArchiveData): ByteArray {
         val baos = ByteArrayOutputStream()
         DataOutputStream(baos).use { out ->
-            out.write(ARCHIVE_MAGIC_V3.toByteArray(StandardCharsets.US_ASCII))
+            out.write(ARCHIVE_MAGIC_V4.toByteArray(StandardCharsets.US_ASCII))
             out.writeInt(data.memos.size)
             for (m in data.memos) writeMemoV3(out, m)
             out.writeInt(data.photos.size)
@@ -212,6 +273,10 @@ object ArchiveCodec {
                 out.writeInt(p.bytes.size)
                 out.write(p.bytes)
             }
+            // v1.3.0: 카테고리 그룹 목록
+            if (data.tagGroups.size > MAX_ITEMS) throw ArchiveFormatException("그룹 개수가 올바르지 않습니다")
+            out.writeInt(data.tagGroups.size)
+            for (g in data.tagGroups) writeGroup(out, g)
             out.flush()
         }
         return baos.toByteArray()
@@ -220,10 +285,10 @@ object ArchiveCodec {
     fun decodeArchive(bytes: ByteArray): ArchiveData {
         if (bytes.size < ARCHIVE_MAGIC_V3.length) throw ArchiveFormatException("데이터가 잘렸거나 손상되었습니다")
         val r = Reader(bytes)
-        r.readMagic(ARCHIVE_MAGIC_V1, ARCHIVE_MAGIC_V2, ARCHIVE_MAGIC_V3)
+        r.readMagic(ARCHIVE_MAGIC_V1, ARCHIVE_MAGIC_V2, ARCHIVE_MAGIC_V3, ARCHIVE_MAGIC_V4)
         val magic = String(bytes, 0, ARCHIVE_MAGIC_V3.length, StandardCharsets.US_ASCII)
         val withLock = magic != ARCHIVE_MAGIC_V1
-        val withLockDigits = magic == ARCHIVE_MAGIC_V3
+        val withLockDigits = magic == ARCHIVE_MAGIC_V3 || magic == ARCHIVE_MAGIC_V4
         val memoCount = r.readIntChecked(MAX_ITEMS)
         val memos = ArrayList<MemoRecord>(minOf(memoCount, 256))
         repeat(memoCount) { memos.add(readMemo(r, withLock, withLockDigits)) }
@@ -241,7 +306,9 @@ object ArchiveCodec {
             r.inp.readFully(b)
             photos.add(ArchivePhoto(id, fileName, caption, b))
         }
-        return ArchiveData(memos, photos)
+        // v1.3.0+: 사진 목록 뒤 카테고리 그룹. 옛 백업(V1~V3)에는 없으므로 빈 목록.
+        val tagGroups = if (magic == ARCHIVE_MAGIC_V4) readGroups(r) else emptyList()
+        return ArchiveData(memos, photos, tagGroups)
     }
 }
 

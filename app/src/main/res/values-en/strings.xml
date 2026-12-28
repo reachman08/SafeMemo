@@ -247,4 +247,30 @@
     <string name="pin_hint_dialog_title">Add a hint (optional)</string>
     <string name="pin_hint_skip">Skip</string>
     <string name="pin_enter_required">Please enter your password.</string>
+    <!-- v1.3.0: category groups -->
+    <string name="list_tag_add_group">+ Group</string>
+    <string name="tag_group_chip_desc">Group %1$s · long-press to edit</string>
+    <string name="tag_group_dialog_new_title">New group</string>
+    <string name="tag_group_dialog_edit_title">Edit group</string>
+    <string name="tag_group_name_hint">Group name (e.g. Work·Family)</string>
+    <string name="tag_group_name_required">Enter a group name.</string>
+    <string name="tag_group_tags_label">Categories to include (pick any number)</string>
+    <string name="tag_group_tags_empty">No categories yet. Add a new category below.</string>
+    <string name="tag_group_new_tag_hint">Add a new category (e.g. List A)</string>
+    <string name="tag_group_add_tag_btn">Add</string>
+    <string name="tag_group_need_tags">Select at least one category.</string>
+    <string name="tag_group_saved">Group saved.</string>
+    <string name="tag_group_delete_btn">Delete group</string>
+    <string name="tag_group_delete_confirm_title">Delete group</string>
+    <string name="tag_group_delete_confirm_msg">Only the ‘%1$s’ group is deleted. Your memos and categories (tags) stay exactly as they are.</string>
+    <string name="tag_group_deleted">Group deleted. Your memos and categories are unchanged.</string>
+    <string name="settings_section_groups">Category groups</string>
+    <string name="settings_tag_groups">Manage category groups</string>
+    <string name="settings_tag_groups_count">%1$d groups</string>
+    <string name="tag_groups_title">Category groups</string>
+    <string name="tag_groups_new">+ New group</string>
+    <string name="tag_groups_empty">No groups yet.\nTap ‘+ New group’ at the bottom left to group your categories.</string>
+    <string name="tag_groups_edit_desc">Edit group</string>
+    <string name="tag_groups_tags_none">(no categories)</string>
+    <string name="backup_import_confirm_groups">%1$d category group(s) will also be restored.</string>
 </resources>

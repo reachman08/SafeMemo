@@ -8,7 +8,7 @@ package com.jihoon.safememo.core
  * - MemoRecord: 메모 1개(제목·본문·태그·고정 여부·비밀 메모 여부·만든 시각·저장 시각·첨부 사진 목록
  *   + v1.1.0 개별 메모 잠금: lockSalt·lockHash·lockIterations·lockHint)
  * - ArchivePhoto: 백업/복원용 사진 1장(설명·파일 이름 + 원본 바이트)
- * - ArchiveData: 백업 아카이브 하나에 담기는 메모 + 사진 묶음
+ * - ArchiveData: 백업 아카이브 하나에 담기는 메모 + 사진 묶음 (+ v1.3.0 카테고리 그룹 TagGroup)
  */
 data class PhotoRef(
     val id: String,
@@ -74,5 +74,7 @@ data class ArchivePhoto(
 
 data class ArchiveData(
     val memos: List<MemoRecord>,
-    val photos: List<ArchivePhoto>
+    val photos: List<ArchivePhoto>,
+    /** v1.3.0+: 카테고리 그룹. v1.0.0~v1.2.0 백업에는 없으므로 기본값은 빈 목록 */
+    val tagGroups: List<TagGroup> = emptyList()
 )

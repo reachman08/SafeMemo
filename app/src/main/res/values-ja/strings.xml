@@ -247,4 +247,30 @@
     <string name="pin_hint_dialog_title">ヒントを残す（任意）</string>
     <string name="pin_hint_skip">スキップ</string>
     <string name="pin_enter_required">暗証番号を入力してください。</string>
+    <!-- v1.3.0: カテゴリグループ -->
+    <string name="list_tag_add_group">＋ グループ</string>
+    <string name="tag_group_chip_desc">グループ %1$s・長押しで編集</string>
+    <string name="tag_group_dialog_new_title">新しいグループを作成</string>
+    <string name="tag_group_dialog_edit_title">グループを編集</string>
+    <string name="tag_group_name_hint">グループ名（例：仕事・家庭）</string>
+    <string name="tag_group_name_required">グループ名を入力してください。</string>
+    <string name="tag_group_tags_label">含めるカテゴリ（複数選択可）</string>
+    <string name="tag_group_tags_empty">カテゴリがまだありません。下の欄から新しいカテゴリを追加してください。</string>
+    <string name="tag_group_new_tag_hint">新しいカテゴリを追加（例：Aリスト）</string>
+    <string name="tag_group_add_tag_btn">追加</string>
+    <string name="tag_group_need_tags">カテゴリを1つ以上選んでください。</string>
+    <string name="tag_group_saved">グループを保存しました。</string>
+    <string name="tag_group_delete_btn">グループを削除</string>
+    <string name="tag_group_delete_confirm_title">グループを削除</string>
+    <string name="tag_group_delete_confirm_msg">「%1$s」グループだけを削除します。このグループに入っていたメモとカテゴリ（タグ）はそのまま残ります。</string>
+    <string name="tag_group_deleted">グループを削除しました。メモとカテゴリはそのままです。</string>
+    <string name="settings_section_groups">カテゴリグループ</string>
+    <string name="settings_tag_groups">カテゴリグループの管理</string>
+    <string name="settings_tag_groups_count">グループ %1$d件</string>
+    <string name="tag_groups_title">カテゴリグループの管理</string>
+    <string name="tag_groups_new">＋ 新しいグループ</string>
+    <string name="tag_groups_empty">まだグループがありません。\n左下の「＋ 新しいグループ」からカテゴリをまとめてみましょう。</string>
+    <string name="tag_groups_edit_desc">グループを編集</string>
+    <string name="tag_groups_tags_none">（カテゴリなし）</string>
+    <string name="backup_import_confirm_groups">カテゴリグループ%1$d件も一緒に復元されます。</string>
 </resources>
