@@ -236,6 +236,51 @@ class TranslationPolicyTest {
         assertTrue(TranslationPolicy.shouldTranslateField(mixed.body, "ko"))
     }
 
+    // ---------------------------------------------------------------- v1.5.1: 영어(EN) → 일본어(JA) 건너뜀 (사용자 #15608)
+
+    @Test
+    fun shouldAutoTranslate_englishToJapanese_isFalse_otherPairsStayTrue() {
+        val en = memo(id = "m-en", title = "Meeting schedule", body = "Tomorrow at 10am")
+        // EN → JA: false — 영어 제목·본문은 일본어로 바꾸지 않고 그대로 둔다
+        assertTrue(TranslationPolicy.isSkippedPair("en", "ja"))
+        assertFalse(TranslationPolicy.shouldAutoTranslate(en, enabled = true, sourceLang = "en", targetLang = "ja"))
+        assertFalse(TranslationPolicy.shouldAutoTranslate(en, enabled = true, targetLang = "ja"))
+        assertFalse(TranslationPolicy.shouldTranslateField(en.title, "ja"))
+        assertFalse(TranslationPolicy.shouldTranslateField(en.body, "ja"))
+
+        // KO → JA: true
+        val ko = memo(id = "m-ko", title = "회의 일정", body = "내일 오전 10시에 회의가 있습니다")
+        assertTrue(TranslationPolicy.shouldAutoTranslate(ko, enabled = true, sourceLang = "ko", targetLang = "ja"))
+        assertTrue(TranslationPolicy.shouldAutoTranslate(ko, enabled = true, targetLang = "ja"))
+
+        // JA → KO: true
+        val ja = memo(id = "m-ja", title = "会議の予定", body = "明日の会議は10時からです")
+        assertTrue(TranslationPolicy.shouldAutoTranslate(ja, enabled = true, sourceLang = "ja", targetLang = "ko"))
+        assertTrue(TranslationPolicy.shouldAutoTranslate(ja, enabled = true, targetLang = "ko"))
+
+        // KO → EN: true
+        assertTrue(TranslationPolicy.shouldAutoTranslate(ko, enabled = true, sourceLang = "ko", targetLang = "en"))
+        assertTrue(TranslationPolicy.shouldAutoTranslate(ko, enabled = true, targetLang = "en"))
+
+        // JA → EN: true
+        assertTrue(TranslationPolicy.shouldAutoTranslate(ja, enabled = true, sourceLang = "ja", targetLang = "en"))
+        assertTrue(TranslationPolicy.shouldAutoTranslate(ja, enabled = true, targetLang = "en"))
+
+        // EN → KO: true (기존 동작 그대로)
+        assertTrue(TranslationPolicy.shouldAutoTranslate(en, enabled = true, sourceLang = "en", targetLang = "ko"))
+        assertTrue(TranslationPolicy.shouldAutoTranslate(en, enabled = true, targetLang = "ko"))
+        assertTrue(TranslationPolicy.shouldTranslateField(en.title, "ko"))
+        assertTrue(TranslationPolicy.shouldTranslateField(en.body, "ko"))
+    }
+
+    @Test
+    fun shouldAutoTranslate_mixedKoreanTitleEnglishBody_toJapanese_onlyKoreanFieldIsTranslated() {
+        val mixed = memo(id = "m-mix", title = "회의 일정", body = "Meeting tomorrow at 10am")
+        assertTrue(TranslationPolicy.shouldAutoTranslate(mixed, enabled = true, targetLang = "ja"))
+        assertTrue(TranslationPolicy.shouldTranslateField(mixed.title, "ja"))
+        assertFalse(TranslationPolicy.shouldTranslateField(mixed.body, "ja"))
+    }
+
     // ---------------------------------------------------------------- cacheKey
 
     @Test

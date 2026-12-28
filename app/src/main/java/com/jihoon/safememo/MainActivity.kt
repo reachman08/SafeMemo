@@ -25,7 +25,9 @@ import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.WindowInsets
@@ -54,6 +56,7 @@ import com.jihoon.safememo.core.MemoDelete
 import com.jihoon.safememo.core.MemoDeletePlan
 import com.jihoon.safememo.core.MemoIcons
 import com.jihoon.safememo.core.MemoLock
+import com.jihoon.safememo.core.MemoOrder
 import com.jihoon.safememo.core.MemoRecord
 import com.jihoon.safememo.core.PhotoRef
 import com.jihoon.safememo.core.PinHasher
@@ -77,6 +80,7 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import kotlin.math.abs
 import kotlin.math.ceil
 
 /**
@@ -165,6 +169,32 @@ class MainActivity : FragmentActivity() {
     private var listQuickPill: TextView? = null
     private var listScroll: ScrollView? = null
     private var quickTickRunnable: Runnable? = null
+
+    // v1.5.1: 사용자가 끌어서 정한 메모 순서 (암호화 vault/memo_order.enc) + 지금 보이는 메모 목록
+    private var memoOrder: List<String> = emptyList()
+    private var currentVisibleMemos: List<MemoRecord> = emptyList()
+    private var listMoveUpBtn: TextView? = null
+    private var listMoveDownBtn: TextView? = null
+    // v1.5.1: 카드 길게 누르기 → 위/아래로 끌어 순서 이동 / 길게 눌렀다 떼면 기존 멀티 선택
+    private var cardPressView: View? = null
+    private var cardPressCard: View? = null
+    private var cardPressMemoId: String? = null
+    private var cardPressDownRawX = 0f
+    private var cardPressDownRawY = 0f
+    private var cardPressArmed = false
+    private var cardPressRunnable: Runnable? = null
+    private val cardTouchSlop: Int by lazy(LazyThreadSafetyMode.NONE) { ViewConfiguration.get(this).scaledTouchSlop }
+    private var dragActive = false
+    private var dragCard: View? = null
+    private var dragHost: ViewGroup? = null
+    private var dragScroll: ScrollView? = null
+    private var dragViews: MutableList<View> = ArrayList()
+    private var dragIndex = -1
+    private var dragStartVisibleIds: List<String> = emptyList()
+    private var dragFullOrder: List<String> = emptyList()
+    private var dragTouchOffset = 0f
+    private var dragLastRawY = 0f
+    private var dragAutoScroll: Runnable? = null
 
     // v1.4.0: 길게 눌러 여러 개 선택 → 한 번에 그룹으로 묶기 (입력 없음)
     /** null 이면 일반 모드, [SELECT_TAGS] 면 카테고리 칩 선택, [SELECT_MEMOS] 면 메모 카드 선택 */
@@ -403,6 +433,8 @@ class MainActivity : FragmentActivity() {
             return
         }
         // v1.4.0: 길게 눌러 선택 중이던 상태는 앱을 떠나면 정리한다
+        if (dragActive) finishCardDrag(cancelled = true)
+        abortCardGestureSilently()
         if (selectionMode != null) {
             clearSelectionState()
             if (currentScreen == SCREEN_LIST && Session.unlocked) refreshList()
@@ -430,6 +462,11 @@ class MainActivity : FragmentActivity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        // v1.5.1: 메모를 끌어 옮기는 중이면 뒤로 가기는 끌기만 취소한다
+        if (dragActive) {
+            finishCardDrag(cancelled = true)
+            return
+        }
         if (modalPinActive) {
             val cancel = modalPinCancel
             modalPinActive = false
@@ -612,6 +649,10 @@ class MainActivity : FragmentActivity() {
         editorPhotosHeader = null; editorPhotosContainer = null; editorSaveBtn = null
         memos.clear()
         tagGroups.clear()
+        // v1.5.1: 메모 순서·끌기 상태도 메모리에서 비운다 (다음에 열 때 암호화 파일에서 다시 읽음)
+        memoOrder = emptyList()
+        currentVisibleMemos = emptyList()
+        abortCardGestureSilently()
         activeGroupId = null
         // v1.5.0: 잠그면 번역 캐시도 메모리에서 지운다
         main.removeCallbacks(translationRefreshRunnable)
@@ -664,6 +705,20 @@ class MainActivity : FragmentActivity() {
             } catch (_: Throwable) {
                 emptyList()
             }
+            // v1.5.1: 사용자 지정 메모 순서 — 없거나 손상된 파일이면 빈 목록(기본 정렬)
+            val savedOrder = try {
+                vault.loadMemoOrder()
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            // 지워진 메모 ID 는 불러올 때 바로 정리하고, 달라졌으면 다시 암호화 저장한다
+            val prunedOrder = MemoOrder.prune(savedOrder, loaded.map { it.id })
+            if (prunedOrder != savedOrder) {
+                try {
+                    vault.saveMemoOrder(prunedOrder)
+                } catch (_: Throwable) {
+                }
+            }
             try {
                 vault.deleteOrphanPhotos(loaded.flatMap { it.photoIds }.toSet())
             } catch (_: Throwable) {
@@ -674,6 +729,7 @@ class MainActivity : FragmentActivity() {
                 memos.addAll(loaded)
                 tagGroups.clear()
                 tagGroups.addAll(loadedGroups)
+                memoOrder = prunedOrder
                 when (currentScreen) {
                     SCREEN_LIST -> refreshList()
                     SCREEN_SETTINGS -> showSettings()
@@ -1189,6 +1245,9 @@ class MainActivity : FragmentActivity() {
         listAddGroupBtn = null; listDeleteBtn = null
         listSelectionHint = null
         listTranslationStatus = null
+        listMoveUpBtn = null; listMoveDownBtn = null
+        currentVisibleMemos = emptyList()
+        abortCardGestureSilently()
         settingsTranslationStatus = null
         editorBannerRow = null; editorBannerLabel = null; editorTogglePill = null
         editorTranslation = null; editorShowingTranslation = false
@@ -1371,12 +1430,39 @@ class MainActivity : FragmentActivity() {
             isFocusable = true
             setOnClickListener { exitSelectionMode() }
         }
+        // v1.5.1: 메모를 1개만 골랐을 때 ↑ ↓ 로 한 칸씩 순서를 옮기는 콤팩트 버튼 (전체 · 📁 그룹 폴더)
+        val moveUpBtn = tv("↑", 16f, pal.accent, true, Gravity.CENTER).apply {
+            contentDescription = getString(R.string.list_reorder_up_desc)
+            background = rippleBg(rounded(pal.surface, 11f, pal.accent, 1.5f), pal.ripple)
+            minWidth = dp(44)
+            minHeight = dp(40)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            gravity = Gravity.CENTER
+            isClickable = true
+            isFocusable = true
+            visibility = View.GONE
+            setOnClickListener { onMoveSelectedClick(up = true) }
+        }
+        val moveDownBtn = tv("↓", 16f, pal.accent, true, Gravity.CENTER).apply {
+            contentDescription = getString(R.string.list_reorder_down_desc)
+            background = rippleBg(rounded(pal.surface, 11f, pal.accent, 1.5f), pal.ripple)
+            minWidth = dp(44)
+            minHeight = dp(40)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            gravity = Gravity.CENTER
+            isClickable = true
+            isFocusable = true
+            visibility = View.GONE
+            setOnClickListener { onMoveSelectedClick(up = false) }
+        }
         val selTopRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         selTopRow.addView(selCount, LinearLayout.LayoutParams(0, WRAP, 1f))
-        selTopRow.addView(cancelBtn, lpWrap().also { it.marginStart = dp(8) })
+        selTopRow.addView(moveUpBtn, lpWrap().also { it.marginStart = dp(6) })
+        selTopRow.addView(moveDownBtn, lpWrap().also { it.marginStart = dp(4) })
+        selTopRow.addView(cancelBtn, lpWrap().also { it.marginStart = dp(6) })
         val selRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1402,6 +1488,8 @@ class MainActivity : FragmentActivity() {
         listBundleBtn = bundleBtn
         listAddGroupBtn = addGroupBtn
         listDeleteBtn = deleteBtn
+        listMoveUpBtn = moveUpBtn
+        listMoveDownBtn = moveDownBtn
 
         screenHost.addView(root)
         refreshList()
@@ -1553,6 +1641,9 @@ class MainActivity : FragmentActivity() {
 
     private fun refreshList() {
         val host = listCardsHost ?: return
+        // v1.5.1: 메모를 끌어 옮기는 중에는 다시 그리지 않는다 (번역 갱신 등이 끌기를 방해하지 않게)
+        if (dragActive) return
+        cancelPendingCardPress()
         host.removeAllViews()
 
         val now = System.currentTimeMillis()
@@ -1649,8 +1740,10 @@ class MainActivity : FragmentActivity() {
         // v1.4.3: 📁 그룹 필터는 잠긴 메모(비밀 메모·개별 비밀번호)도 포함한다 (카드에는 제목·🔒·날짜만 표시).
         // 검색어가 있으면 그룹에 든 메모까지 전체에서 찾는다. 검색어가 없을 때 기본 '전체' 목록에는
         // 어느 그룹에도 안 들어간 메모만 보인다 (그룹에 넣은 메모는 그 📁 그룹 안에서만).
-        val filtered = TagGroups.filter(memos, activeTag, activeGroup, q, quickActive, tagGroups)
-            .sortedWith(compareByDescending<MemoRecord> { it.pinned }.thenByDescending { it.updatedAt })
+        val filteredBase = TagGroups.filter(memos, activeTag, activeGroup, q, quickActive, tagGroups)
+        // v1.5.1: 사용자가 끌어서 정한 순서 적용 (없으면 기존 📌 고정 → 저장 시각 최신순, 새 메모는 맨 위)
+        val filtered = MemoOrder.applyOrder(filteredBase, memoOrder)
+        currentVisibleMemos = filtered
 
         // v1.4.0: 선택한 메모 중 지금 목록에 보이지 않는 것은 선택에서 빠진다
         if (selectionMode == SELECT_MEMOS) {
@@ -1800,6 +1893,8 @@ class MainActivity : FragmentActivity() {
         val mode = selectionMode
         if (mode == null) {
             if (hint != null && hint.visibility != View.GONE) hint.visibility = View.GONE
+            listMoveUpBtn?.visibility = View.GONE
+            listMoveDownBtn?.visibility = View.GONE
             if (bar.visibility == View.VISIBLE) {
                 bar.animate().cancel()
                 bar.animate().alpha(0f).translationY(dp(12).toFloat()).setDuration(130).withEndAction {
@@ -1857,6 +1952,26 @@ class MainActivity : FragmentActivity() {
             )
             b.setTextColor(if (can) pal.onAccent else pal.textTertiary)
         }
+        // v1.5.1: 메모를 1개만 고르고 '전체' 또는 📁 그룹 폴더(2개 이상)를 보고 있을 때만 ↑ ↓ 버튼 표시
+        val canReorder = mode == SELECT_MEMOS && canReorderInCurrentView()
+        val selectedIndex = if (canReorder) {
+            val id = selectedMemoIds.firstOrNull()
+            currentVisibleMemos.indexOfFirst { it.id == id }
+        } else -1
+        listMoveUpBtn?.let { b ->
+            val canUp = canReorder && selectedIndex > 0
+            b.visibility = if (canReorder) View.VISIBLE else View.GONE
+            b.isEnabled = canUp
+            b.isClickable = canUp
+            b.alpha = if (canUp) 1f else 0.35f
+        }
+        listMoveDownBtn?.let { b ->
+            val canDown = canReorder && selectedIndex >= 0 && selectedIndex < currentVisibleMemos.lastIndex
+            b.visibility = if (canReorder) View.VISIBLE else View.GONE
+            b.isEnabled = canDown
+            b.isClickable = canDown
+            b.alpha = if (canDown) 1f else 0.35f
+        }
         if (newBtn != null) newBtn.visibility = View.GONE
         if (bar.visibility != View.VISIBLE) {
             bar.animate().cancel()
@@ -1872,6 +1987,398 @@ class MainActivity : FragmentActivity() {
             SELECT_TAGS -> bundleSelectedTags()
             SELECT_MEMOS -> bundleSelectedMemos()
         }
+    }
+
+    // ---------------------------------------------------------------- v1.5.1 메모 순서 옮기기 (드래그 · ↑↓)
+
+    /** 사용자 지정 순서를 암호화 금고(vault/memo_order.enc)에 비동기로 저장 */
+    private fun persistMemoOrderAsync(order: List<String>) {
+        val snapshot = order.toList()
+        worker.execute {
+            try {
+                vault.saveMemoOrder(snapshot)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    /** 메모가 지워진 뒤 순서 목록에서 그 ID 를 정리하고, 달라졌으면 저장한다 */
+    private fun pruneMemoOrderAfterRemoval() {
+        val next = MemoOrder.prune(memoOrder, memos.map { it.id })
+        if (next != memoOrder) {
+            memoOrder = next
+            persistMemoOrderAsync(next)
+        }
+    }
+
+    /** 지금 화면(전체 또는 📁 그룹 폴더 · 검색/태그 필터 없음)에서 ↑↓ 순서 이동이 가능한가 */
+    private fun canReorderInCurrentView(): Boolean {
+        if (selectionMode != SELECT_MEMOS) return false
+        if (selectedMemoIds.size != 1) return false
+        if (searchQuery.isNotBlank() || activeTag != null) return false
+        if (currentVisibleMemos.size < 2) return false
+        val id = selectedMemoIds.firstOrNull() ?: return false
+        return currentVisibleMemos.any { it.id == id }
+    }
+
+    /** 선택 막대의 ↑ / ↓ — 고른 메모 1개를 보이는 목록 안에서 한 칸씩 옮기고 바로 저장 */
+    private fun onMoveSelectedClick(up: Boolean) {
+        if (!canReorderInCurrentView()) return
+        val id = selectedMemoIds.firstOrNull() ?: return
+        val visibleIds = currentVisibleMemos.map { it.id }
+        val fullOrder = MemoOrder.canonicalFullOrder(memos, memoOrder)
+        val next = if (up) MemoOrder.moveUpInSubset(fullOrder, visibleIds, id)
+        else MemoOrder.moveDownInSubset(fullOrder, visibleIds, id)
+        if (next == fullOrder) return
+        memoOrder = next
+        persistMemoOrderAsync(next)
+        hapticConfirm()
+        val keepScroll = listScroll?.scrollY ?: 0
+        refreshList()
+        listScroll?.post { listScroll?.scrollTo(0, keepScroll) }
+    }
+
+    private fun cancelCardPressTimer() {
+        cardPressRunnable?.let { main.removeCallbacks(it) }
+        cardPressRunnable = null
+    }
+
+    private fun clearCardPressFields() {
+        cardPressView = null
+        cardPressCard = null
+        cardPressMemoId = null
+        cardPressArmed = false
+    }
+
+    private fun clearCardPressAll() {
+        cancelCardPressTimer()
+        clearCardPressFields()
+    }
+
+    /** 목록을 다시 그리기 전에 진행 중이 아닌 길게 누르기 예약만 조용히 정리 */
+    private fun cancelPendingCardPress() {
+        if (dragActive) return
+        val card = cardPressCard
+        val wasArmed = cardPressArmed
+        clearCardPressAll()
+        if (wasArmed) unliftCard(card)
+    }
+
+    private fun liftCardForPress(card: View) {
+        card.animate().cancel()
+        card.animate().scaleX(1.02f).scaleY(1.02f).translationZ(dp(4).toFloat()).setDuration(90).start()
+    }
+
+    private fun unliftCard(card: View?) {
+        if (card == null) return
+        card.animate().cancel()
+        card.animate().scaleX(1f).scaleY(1f).translationZ(0f).setDuration(90).start()
+    }
+
+    /**
+     * 카드(또는 📌 버튼) 터치:
+     * - 짧게 탭 → View 의 OnClickListener 그대로 (메모 열기 / 선택 토글)
+     * - 길게 누르기 → 살짝 들리고 진동. 손을 떼면 기존 멀티 선택(길게 눌러 선택)
+     * - 길게 누른 채 손가락을 위/아래로 touchSlop 넘게 움직이면 → 바로 드래그 순서 이동
+     */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun cardGestureListener(card: View, memoId: String): View.OnTouchListener {
+        return View.OnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    if (dragActive) return@OnTouchListener true
+                    cancelCardPressTimer()
+                    cardPressView = v
+                    cardPressCard = card
+                    cardPressMemoId = memoId
+                    cardPressDownRawX = ev.rawX
+                    cardPressDownRawY = ev.rawY
+                    cardPressArmed = false
+                    val r = Runnable {
+                        if (cardPressView === v && cardPressMemoId == memoId && !dragActive) {
+                            cardPressArmed = true
+                            hapticLongPress()
+                            v.isPressed = false
+                            liftCardForPress(card)
+                            card.parent?.requestDisallowInterceptTouchEvent(true)
+                        }
+                    }
+                    cardPressRunnable = r
+                    main.postDelayed(r, ViewConfiguration.getLongPressTimeout().toLong())
+                    false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (cardPressView !== v || cardPressMemoId != memoId) return@OnTouchListener false
+                    if (dragActive) {
+                        updateCardDrag(ev.rawY)
+                        return@OnTouchListener true
+                    }
+                    if (cardPressArmed) {
+                        val dx = abs(ev.rawX - cardPressDownRawX)
+                        val dy = abs(ev.rawY - cardPressDownRawY)
+                        if (dy > cardTouchSlop && dy >= dx * 0.75f) {
+                            startCardDrag(card, memoId, cardPressDownRawY)
+                            if (dragActive) updateCardDrag(ev.rawY)
+                        }
+                        return@OnTouchListener true
+                    }
+                    if (abs(ev.rawY - cardPressDownRawY) > cardTouchSlop || abs(ev.rawX - cardPressDownRawX) > cardTouchSlop) {
+                        // 길게 누르기 전에 손가락이 움직이면 스크롤로 넘긴다
+                        clearCardPressAll()
+                    }
+                    false
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (dragActive) {
+                        finishCardDrag(cancelled = false)
+                        return@OnTouchListener true
+                    }
+                    if (cardPressView === v && cardPressArmed && cardPressMemoId == memoId) {
+                        val id = memoId
+                        clearCardPressAll()
+                        v.isPressed = false
+                        unliftCard(card)
+                        // 길게 눌렀다가 끌지 않고 손을 뗌 → 예전처럼 멀티 선택 모드
+                        if (selectionMode == SELECT_MEMOS) toggleMemoSelection(id) else enterMemoSelection(id)
+                        return@OnTouchListener true
+                    }
+                    clearCardPressAll()
+                    false
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    if (dragActive) {
+                        finishCardDrag(cancelled = true)
+                        return@OnTouchListener true
+                    }
+                    if (cardPressView === v) {
+                        val wasArmed = cardPressArmed
+                        clearCardPressAll()
+                        if (wasArmed) unliftCard(card)
+                    }
+                    false
+                }
+                else -> false
+            }
+        }
+    }
+
+    /** 카드 왼쪽의 ⠿ 손잡이: 누르는 즉시 끌어서 순서를 옮긴다 (왼손 엄지용 40×44dp 터치 영역) */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun dragHandleListener(card: View, memoId: String): View.OnTouchListener {
+        return View.OnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    if (dragActive) return@OnTouchListener true
+                    clearCardPressAll()
+                    hapticLongPress()
+                    startCardDrag(card, memoId, ev.rawY)
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (dragActive) {
+                        updateCardDrag(ev.rawY)
+                        true
+                    } else false
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (dragActive) {
+                        finishCardDrag(cancelled = false)
+                        true
+                    } else false
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    if (dragActive) {
+                        finishCardDrag(cancelled = true)
+                        true
+                    } else false
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun topMarginOf(v: View): Int =
+        (v.layoutParams as? ViewGroup.MarginLayoutParams)?.topMargin ?: 0
+
+    private fun bottomMarginOf(v: View): Int =
+        (v.layoutParams as? ViewGroup.MarginLayoutParams)?.bottomMargin ?: 0
+
+    private fun startCardDrag(card: View, memoId: String, downRawY: Float) {
+        val host = listCardsHost ?: return
+        val scroll = listScroll ?: return
+        val views = ArrayList<View>()
+        val ids = ArrayList<String>()
+        for (i in 0 until host.childCount) {
+            val c = host.getChildAt(i)
+            val id = c.tag as? String
+            if (!id.isNullOrEmpty()) {
+                views.add(c)
+                ids.add(id)
+            }
+        }
+        val idx = views.indexOf(card)
+        if (idx < 0) return
+        cancelPendingCardPress()
+        // 길게 누르다 끌기로 넘어가면 멀티 선택은 취소하고 순서 이동만 한다
+        if (selectionMode != null) {
+            clearSelectionState()
+            updateSelectionBar()
+        }
+        dragActive = true
+        dragCard = card
+        dragHost = host
+        dragScroll = scroll
+        dragViews = views
+        dragIndex = idx
+        dragStartVisibleIds = ids.toList()
+        dragFullOrder = MemoOrder.canonicalFullOrder(memos, memoOrder)
+        val loc = IntArray(2)
+        host.getLocationOnScreen(loc)
+        dragTouchOffset = downRawY - (loc[1] + card.top)
+        dragLastRawY = downRawY
+        card.animate().cancel()
+        card.scaleX = 1.02f
+        card.scaleY = 1.02f
+        card.alpha = 0.97f
+        card.elevation = dp(10).toFloat()
+        card.translationZ = 0f
+        card.translationY = 0f
+        card.parent?.requestDisallowInterceptTouchEvent(true)
+        startDragAutoScroll()
+    }
+
+    private fun updateCardDrag(rawY: Float) {
+        if (!dragActive) return
+        dragLastRawY = rawY
+        val card = dragCard ?: return
+        val host = dragHost ?: return
+        // 방금 자리를 바꿔서 레이아웃 전이면, 레이아웃이 끝난 다음(auto-scroll tick·다음 MOVE)에 다시 계산
+        if (host.isLayoutRequested || card.isLayoutRequested) return
+        val loc = IntArray(2)
+        host.getLocationOnScreen(loc)
+        val desiredTop = rawY - dragTouchOffset - loc[1]
+        card.translationY = desiredTop - card.top
+        val myCenter = card.top + card.translationY + card.height / 2f
+        val i = dragIndex
+        val next = dragViews.getOrNull(i + 1)
+        if (next != null && myCenter > next.top + next.height / 2f) {
+            val delta = next.height + bottomMarginOf(next) + topMarginOf(card)
+            card.translationY -= delta
+            host.removeView(card)
+            host.addView(card, host.indexOfChild(next) + 1)
+            dragViews[i] = next
+            dragViews[i + 1] = card
+            dragIndex = i + 1
+            host.requestLayout()
+            return
+        }
+        val prev = dragViews.getOrNull(i - 1)
+        if (prev != null && myCenter < prev.top + prev.height / 2f) {
+            val delta = prev.height + bottomMarginOf(prev) + topMarginOf(card)
+            card.translationY += delta
+            host.removeView(card)
+            host.addView(card, host.indexOfChild(prev))
+            dragViews[i] = prev
+            dragViews[i - 1] = card
+            dragIndex = i - 1
+            host.requestLayout()
+        }
+    }
+
+    private fun startDragAutoScroll() {
+        stopDragAutoScroll()
+        val r = object : Runnable {
+            override fun run() {
+                if (!dragActive) {
+                    dragAutoScroll = null
+                    return
+                }
+                val scroll = dragScroll
+                val y = dragLastRawY
+                if (scroll != null) {
+                    val loc = IntArray(2)
+                    scroll.getLocationOnScreen(loc)
+                    val top = loc[1].toFloat()
+                    val bottom = top + scroll.height
+                    val edge = dp(78).toFloat()
+                    var dy = 0
+                    if (y < top + edge) {
+                        val f = ((top + edge - y) / edge).coerceIn(0f, 1.5f)
+                        dy = -(dp(2) + (f * dp(12)).toInt())
+                    } else if (y > bottom - edge) {
+                        val f = ((y - (bottom - edge)) / edge).coerceIn(0f, 1.5f)
+                        dy = dp(2) + (f * dp(12)).toInt()
+                    }
+                    if (dy != 0) scroll.scrollBy(0, dy)
+                }
+                updateCardDrag(y)
+                main.postDelayed(this, 16)
+            }
+        }
+        dragAutoScroll = r
+        main.postDelayed(r, 16)
+    }
+
+    private fun stopDragAutoScroll() {
+        dragAutoScroll?.let { main.removeCallbacks(it) }
+        dragAutoScroll = null
+    }
+
+    private fun finishCardDrag(cancelled: Boolean) {
+        val card = dragCard
+        val host = dragHost
+        val scroll = dragScroll
+        val startIds = dragStartVisibleIds
+        val fullOrder = dragFullOrder
+        val newIds = dragViews.mapNotNull { it.tag as? String }.filter { it.isNotEmpty() }
+        stopDragAutoScroll()
+        if (card != null) {
+            card.animate().cancel()
+            card.scaleX = 1f
+            card.scaleY = 1f
+            card.alpha = 1f
+            card.elevation = 0f
+            card.translationZ = 0f
+            card.translationY = 0f
+        }
+        card?.parent?.requestDisallowInterceptTouchEvent(false)
+        host?.requestDisallowInterceptTouchEvent(false)
+        dragActive = false
+        dragCard = null
+        dragHost = null
+        dragScroll = null
+        dragViews = ArrayList()
+        dragIndex = -1
+        dragStartVisibleIds = emptyList()
+        dragFullOrder = emptyList()
+        clearCardPressAll()
+        if (!cancelled && newIds.isNotEmpty() && newIds != startIds) {
+            val nextFull = MemoOrder.reorderVisible(fullOrder, startIds, newIds)
+            if (nextFull != fullOrder) {
+                memoOrder = nextFull
+                persistMemoOrderAsync(nextFull)
+                hapticConfirm()
+            }
+        }
+        if (currentScreen == SCREEN_LIST && Session.unlocked) {
+            val keepScroll = scroll?.scrollY ?: 0
+            refreshList()
+            scroll?.post { scroll.scrollTo(0, keepScroll) }
+        }
+    }
+
+    /** 화면을 새로 만들거나 잠글 때 남아 있는 끌기/길게 누르기 상태를 흔적 없이 정리 */
+    private fun abortCardGestureSilently() {
+        stopDragAutoScroll()
+        dragActive = false
+        dragCard = null
+        dragHost = null
+        dragScroll = null
+        dragViews = ArrayList()
+        dragIndex = -1
+        dragStartVisibleIds = emptyList()
+        dragFullOrder = emptyList()
+        clearCardPressAll()
     }
 
     // ---------------------------------------------------------------- v1.4.7 목록에서 선택한 메모 삭제
@@ -1950,6 +2457,8 @@ class MainActivity : FragmentActivity() {
                 }
                 for (p in photoIds) thumbCache.remove(p)
                 memos.removeAll { ids.contains(it.id) }
+                // v1.5.1: 지워진 메모 ID 를 사용자 지정 순서에서도 정리
+                pruneMemoOrderAfterRemoval()
                 if (currentScreen == SCREEN_LIST) refreshList()
                 showToast(getString(R.string.delete_selected_done, count))
             }
@@ -3312,17 +3821,14 @@ class MainActivity : FragmentActivity() {
         track(dlg)
     }
 
+    @SuppressLint("ClickableViewAccessibility")
     private fun buildCard(m: MemoRecord): View {
         // v1.4.0: 메모 선택 모드 — 길게 누르면 시작, 탭으로 여러 개를 켜고 끈다
         val selecting = selectionMode == SELECT_MEMOS
         val picked = selecting && selectedMemoIds.contains(m.id)
         // v1.4.2: 카드와 📌 버튼 어디를 길게 눌러도 선택 모드가 시작되게 같은 동작을 쓴다
         // (예전에는 카드 오른쪽 📌 버튼이 터치를 가로채 길게 눌러도 아무 일도 일어나지 않았다)
-        val longPressAction = View.OnLongClickListener {
-            hapticLongPress()
-            if (selectionMode == SELECT_MEMOS) toggleMemoSelection(m.id) else enterMemoSelection(m.id)
-            true
-        }
+        // v1.5.1: 길게 누른 뒤 끌면 순서 이동, 그냥 떼면 멀티 선택 (cardGestureListener 참고)
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -3349,7 +3855,21 @@ class MainActivity : FragmentActivity() {
                     }
                 }
             }
-            setOnLongClickListener(longPressAction)
+        }
+        card.tag = m.id
+        card.setOnTouchListener(cardGestureListener(card, m.id))
+
+        // v1.5.1: 왼손 엄지가 바로 닿는 카드 왼쪽의 끌기 손잡이(⠿) — 누르는 즉시 끌어서 위/아래로 옮긴다
+        // (길게 눌러 여러 개 선택하는 모드에서는 숨겨 ↑ ↓ 버튼과 역할이 겹치지 않게 한다)
+        if (selectionMode == null) {
+            val handle = tv("⠿", 20f, pal.textTertiary, true, Gravity.CENTER).apply {
+                contentDescription = getString(R.string.list_drag_handle_desc)
+                background = rippleBg(rounded(Color.TRANSPARENT, 10f), pal.ripple)
+                isClickable = true
+                isFocusable = true
+                setOnTouchListener(dragHandleListener(card, m.id))
+            }
+            card.addView(handle, LinearLayout.LayoutParams(dp(40), dp(44)).also { it.marginEnd = dp(4) })
         }
 
         // v1.4.0: 선택 모드에서는 왼쪽(왼손 엄지 쪽) 가장자리에 체크 배지
@@ -3497,9 +4017,9 @@ class MainActivity : FragmentActivity() {
             } else {
                 isClickable = true
                 isFocusable = true
-                isLongClickable = true
                 setOnClickListener { togglePin(m) }
-                setOnLongClickListener(longPressAction)
+                // v1.5.1: 📌 버튼에서 길게 누른 뒤 끌어도 카드 전체가 순서 이동 / 그냥 떼면 멀티 선택
+                setOnTouchListener(cardGestureListener(card, m.id))
             }
         }
         card.addView(pinBtn, LinearLayout.LayoutParams(dp(44), dp(44)).also { it.marginStart = dp(4) })
@@ -3516,6 +4036,15 @@ class MainActivity : FragmentActivity() {
             main.post {
                 val idx = memos.indexOfFirst { it.id == updated.id }
                 if (idx >= 0) memos[idx] = updated
+                // v1.5.1: 사용자 지정 순서가 있어도 📌 고정은 '맨 위에 고정' — 핀을 켜면 맨 위로 올려 저장한다
+                if (updated.pinned) {
+                    val full = MemoOrder.canonicalFullOrder(memos, memoOrder)
+                    val next = MemoOrder.move(full, updated.id, 0)
+                    if (next != full) {
+                        memoOrder = next
+                        persistMemoOrderAsync(next)
+                    }
+                }
                 if (currentScreen == SCREEN_LIST) refreshList()
             }
         }
@@ -4658,6 +5187,8 @@ class MainActivity : FragmentActivity() {
             main.post {
                 for (p in photoIds) thumbCache.remove(p)
                 memos.removeAll { it.id == d.id }
+                // v1.5.1: 지워진 메모 ID 를 사용자 지정 순서에서도 정리
+                pruneMemoOrderAfterRemoval()
                 translator.evictMemo(d.id)
                 showToast(R.string.editor_deleted)
                 showList()

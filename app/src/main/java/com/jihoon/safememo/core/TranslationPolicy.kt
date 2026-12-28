@@ -10,6 +10,8 @@ import java.util.Locale
  * - [detectLanguage] 는 글자 종류(한글·가나·한자·라틴) 개수로 언어를 가볍게 추정한다.
  * - [isTranslatableText] 는 빈 문자열·숫자만·URL/이메일만·비밀번호/ID처럼 보이는 토큰을 번역 대상에서 뺀다.
  * - [shouldAutoTranslate] 는 **잠긴 메모(비밀 메모·개별 비밀번호)** 를 절대 번역하지 않도록 여기서 막는다.
+ * - v1.5.1: 원문이 영어(EN)이고 대상이 일본어(JA)이면 번역하지 않는다 — 영어 제목·내용은 그대로 둔다.
+ *   (KO↔JA · KO→EN · JA→EN · EN→KO 는 그대로 번역한다)
  * - [cacheKey] 는 메모 ID + 저장 시각(updatedAt) + 대상 언어로 만들어 메모를 수정하거나
  *   언어를 바꾸면 옛 번역 캐시가 자동으로 무효가 된다.
  */
@@ -125,11 +127,24 @@ object TranslationPolicy {
         return letters >= 2
     }
 
-    /** 한 필드(제목 또는 본문)를 번역할지: 번역 가능한 글이고, 감지 언어가 대상 언어와 다를 때만 */
+    /**
+     * v1.5.1: 번역하지 않고 그대로 두는 언어 쌍인가?
+     * 사용자 요청: "만약 제목과 내용이 영어일 경우 일본어로 변하는 하지 않아도 되니까"
+     * — 영어(EN) → 일본어(JA) 만 건너뛴다. 다른 쌍(KO↔JA, KO↔EN, JA→EN, EN→KO)은 그대로 번역한다.
+     */
+    fun isSkippedPair(sourceLang: String?, targetLang: String?): Boolean {
+        val src = normalizeLang(sourceLang) ?: return false
+        val target = normalizeLang(targetLang) ?: return false
+        return src == LANG_EN && target == LANG_JA
+    }
+
+    /** 한 필드(제목 또는 본문)를 번역할지: 번역 가능한 글이고, 감지 언어가 대상 언어와 다를 때만.
+     *  v1.5.1: 영어(EN) 필드는 일본어(JA)로 번역하지 않는다. */
     fun shouldTranslateField(text: String?, targetLang: String): Boolean {
         val target = normalizeLang(targetLang) ?: return false
         if (!isTranslatableText(text)) return false
         val src = detectLanguage(text) ?: return false
+        if (isSkippedPair(src, target)) return false
         return src != target
     }
 
@@ -150,6 +165,8 @@ object TranslationPolicy {
      * - 기능이 꺼져 있으면 false
      * - **잠긴·비밀 메모(isLocked)는 언제나 false**
      * - 원본 언어와 대상 언어가 같으면 false
+     * - v1.5.1: 제목·본문을 필드별로 판단 — 영어(EN) 필드는 일본어(JA)로 번역하지 않으므로
+     *   영어 메모(제목·본문 모두 영어)는 일본어 대상일 때 false (그대로 둠).
      * - 제목·본문 모두 숫자/URL/비밀번호 같은 번역 불가 글이면 false
      */
     fun shouldAutoTranslate(memo: MemoRecord, enabled: Boolean, sourceLang: String?, targetLang: String): Boolean {
@@ -158,6 +175,7 @@ object TranslationPolicy {
         val target = normalizeLang(targetLang) ?: return false
         val source = normalizeLang(sourceLang) ?: return false
         if (source == target) return false
+        // EN → JA 는 shouldTranslateField 가 필드마다 false 로 막는다 (영어 제목·내용은 그대로)
         return shouldTranslateField(memo.title, target) || shouldTranslateField(memo.body, target)
     }
 

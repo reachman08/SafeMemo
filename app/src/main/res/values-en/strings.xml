@@ -355,4 +355,7 @@
     <string name="translate_status_downloading">🌐 Downloading translation language model… (one time · no memo text is sent)</string>
     <string name="translate_status_working">🌐 Translating memos… (remaining: %1$d)</string>
     <string name="translate_status_download_failed">🌐 Could not download the translation model · tap to retry</string>
+    <string name="list_drag_handle_desc">⠿ Drag to reorder</string>
+    <string name="list_reorder_up_desc">Move up one</string>
+    <string name="list_reorder_down_desc">Move down one</string>
 </resources>

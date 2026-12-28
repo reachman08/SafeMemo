@@ -50,7 +50,8 @@ data class UpdateInfo(
 object AppUpdateManager {
     const val UPDATE_URL = UpdateSecurity.MANIFEST_URL
     private const val MAX_JSON_BYTES = 128 * 1024
-    private const val MAX_APK_BYTES = 80L * 1024 * 1024
+    // v1.5.1: v1.5.0 APK 가 72.8MB(ML Kit 번역 네이티브 라이브러리)라 여유를 두고 120MiB 로 올린다
+    private const val MAX_APK_BYTES = 120L * 1024 * 1024
     private const val USER_AGENT = "SecretMemo/1.0.0"
 
     fun currentVersionCode(context: Context): Int = try {

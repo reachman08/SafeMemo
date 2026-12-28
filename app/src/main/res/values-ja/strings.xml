@@ -355,4 +355,7 @@
     <string name="translate_status_downloading">🌐 翻訳用言語モデルをダウンロード中…（初回のみ · メモ内容は送信されません）</string>
     <string name="translate_status_working">🌐 メモを翻訳中…（残り%1$d件）</string>
     <string name="translate_status_download_failed">🌐 翻訳モデルをダウンロードできませんでした · タップして再試行</string>
+    <string name="list_drag_handle_desc">⠿ ドラッグして並び替え</string>
+    <string name="list_reorder_up_desc">1つ上へ移動</string>
+    <string name="list_reorder_down_desc">1つ下へ移動</string>
 </resources>

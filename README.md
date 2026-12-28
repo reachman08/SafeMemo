@@ -1,13 +1,13 @@
-# 비밀메모 (SecretMemo) v1.5.0
+# 비밀메모 (SecretMemo) v1.5.1
 
 광고·분석·추적 없이 이 휴대폰 안에서만 AES-256-GCM으로 암호화해 저장하는 오프라인 비밀 메모장입니다.
 텍스트 메모 + 사진 첨부 + 사진 설명(캡션)을 지원하고, 메모마다 개별 비밀번호를 걸거나
 4자리 PIN 키패드·지문/얼굴 인식으로 잠금을 풉니다.
 
 - 앱 이름: **비밀메모** (한국어) · **SecretMemo** (English) · **秘密メモ** (日本語)
-- 패키지: `com.jihoon.safememo` · 버전: `1.5.0` (versionCode 13) · minSdk 33 · targetSdk 35
-- 다운로드: [`releases/SecretMemo-v1.5.0.apk`](releases/SecretMemo-v1.5.0.apk) (`72,830,861` bytes · SHA-256 `f3d15ccda10afc91853ed58283a9eacb38fd4d6e0efb6d4578e8d35d89f9ecc1`)
-- 직접 링크: https://github.com/reachman08/SafeMemo/raw/main/releases/SecretMemo-v1.5.0.apk
+- 패키지: `com.jihoon.safememo` · 버전: `1.5.1` (versionCode 14) · minSdk 33 · targetSdk 35
+- 다운로드: [`releases/SecretMemo-v1.5.1.apk`](releases/SecretMemo-v1.5.1.apk) (`72,848,825` bytes · SHA-256 `38847aee0ecf5e3a34163b90a19143baf24aa8d4bf4e1bf6e6c6e8e6a5cc5945`)
+- 직접 링크: https://github.com/reachman08/SafeMemo/raw/main/releases/SecretMemo-v1.5.1.apk
 - 업데이트 정보: [`releases/update.json`](releases/update.json)
 - 제목 아이콘 목록(GitHub에서 추가): [`releases/icons.json`](releases/icons.json)
 - 앱 아이콘: 노트 + 펜 + 자물쇠/열쇠 (`mipmap-anydpi-v26` 적응형 + `mipmap-*` PNG)
@@ -29,7 +29,17 @@
 
 ## 주요 기능
 
-- 🌐 **언어 전환 시 온디바이스 자동 번역** (v1.5.0) — 사용자 요청: "그리고 언어를 전환하면 제목 과 내용이 전환한 언어로 변환 되게 (한국에서 일본어, 한국에서 영어) 등등" · 선택: "온디바이스 언어 전환 시 번역 표시 (원본 복구 가능, 잠긴 메모 제외)"
+- ↕️ **메모 순서를 마음대로 이동** (v1.5.1) — 사용자 요청: "전체에서 저장된 메모 목록 순서를 마음대로 움직일 수 있게 길게 눌러 아래로 위로 이동 시킬 수 있게 만들어"
+  - **카드 왼쪽의 `⠿` 손잡이**를 누르는 즉시 끌어 위/아래로 옮깁니다 — 왼손 엄지가 닿는 40×44dp 터치 영역, 끄는 동안 카드가 살짝 떠오르고 화면 위/아래 가장자리에서 자동 스크롤
+  - **카드를 길게 누르면** 살짝 들리고 진동 → 손가락을 위/아래로 `touchSlop` 넘게 움직이면 바로 **드래그 순서 이동 모드**(멀티 선택은 취소). 길게 눌렀다가 끌지 않고 떼면 예전처럼 **여러 개 선택 모드**(`🗑 삭제` · `➕ 그룹에 추가` · `📁 그룹으로 묶기`) 그대로
+  - **메모를 1개만 골랐을 때** 선택 막대 위줄의 콤팩트 **`↑` / `↓`** 버튼으로 한 칸씩 옮길 수 있습니다 (`전체` 또는 📁 그룹 폴더에 2개 이상일 때만)
+  - **순서 저장** — 메모 ID 순서를 `files/vault/memo_order.enc`에 **AES-256-GCM**(AAD=`memo_order`)으로 암호화해 저장합니다(디스크에 평문 ID 없음). 파일이 없거나 손상되면 기존 기본 정렬(📌 고정 → 저장 시각 최신순)로 자연스럽게 돌아갑니다
+  - **명시적 드래그가 📌 고정보다 우선** — 끌어서 놓은 자리에 그대로 남고, 아직 순서 목록에 없는 새 메모는 맨 위에 최신순으로 보입니다. 📌 고정을 켜면 맨 위로 올리고, 지워진 메모 ID는 순서 목록에서 자동 정리합니다
+  - **그룹 폴더 안에서 옮기면** 그 폴더에 보이는 메모들의 자리만 바뀌고 다른 폴더·`전체` 메모의 자리는 그대로입니다. 검색·`#태그` 필터·잠긴 메모 🔒/🔑 마스킹 규칙은 그대로
+  - core `MemoOrder`(`applyOrder` · `prune` · `move` · `moveUp` · `moveDown` · `reorderVisible` · `moveInSubset` · `moveUpInSubset` · `moveDownInSubset` · `encode`/`decode`) + `MemoOrderTest` 25개
+
+- 🌐 **언어 전환 시 온디바이스 자동 번역** (v1.5.0, v1.5.1 규칙 보완) — 사용자 요청: "그리고 언어를 전환하면 제목 과 내용이 전환한 언어로 변환 되게 (한국에서 일본어, 한국에서 영어) 등등" · 선택: "온디바이스 언어 전환 시 번역 표시 (원본 복구 가능, 잠긴 메모 제외)"
+  - **v1.5.1 영어 → 일본어 건너뜀** — 사용자 요청: "만약 제목과 내용이 영어일 경우 일본어로 변환은 하지 않아도 되니까". 제목·내용이 **영어(EN)** 인 메모는 앱 언어가 日本語(JA)여도 **영어 그대로** 둡니다. 한국어↔일본어 · 한국어→영어 · 일본어→영어 · 영어→한국어는 그대로 번역합니다 (`TranslationPolicy.isSkippedPair`, `shouldTranslateField`·`shouldAutoTranslate` 필드별 적용)
   - **설정 → 화면 → 언어**에서 한국어 ↔ 日本語 ↔ English 로 바꾸면, 잠기지 않은 메모의 **제목과 내용**이 바뀐 언어로 번역되어 목록 카드와 메모 화면에 바로 보입니다
   - **Google ML Kit 온디바이스(오프라인) 번역** (`com.google.mlkit:translate:17.0.3`) — 번역은 휴대폰 안에서만 실행되며 **메모 내용은 어떤 클라우드·서버로도 전송되지 않습니다**. 네트워크는 처음 한 번 번역 언어 모델 파일을 내려받을 때만 사용합니다(이때도 메모 내용은 전송하지 않음)
   - 모델을 내려받는 동안에는 목록·설정에 `🌐 번역 언어 모델을 내려받는 중…` / `🌐 메모를 번역하는 중…` 한 줄 상태가 표시되고, 인터넷이 없으면 `🌐 번역 모델을 내려받지 못했습니다 · 눌러서 다시 시도`를 눌러 다시 시도합니다
@@ -216,6 +226,7 @@ v1.5.0에서 ML Kit 번역이 추가되며 병합된 AndroidManifest 에 `ACCESS
 - **메모 파일**: `files/vault/memos/<id>.enc` — 메모 직렬화(제목·본문·태그·고정·비밀 메모·만든 시각·저장 시각·사진 메타 `{id, fileName, caption}` + v1.1.0 잠금 메타 `lockSalt·lockHash·lockIterations·lockHint` + v1.2.0 형식 `lockDigits` + v1.4.7 제목 아이콘 `icon`)을 AES-256-GCM 암호화. AAD=`memo:<id>`
   - 형식 매직: v1.4.7 메모 파일 `SMEMO4` · 백업 `SMEMOAR5`(잠금 형식 뒤에 정리된 아이콘 문자열 추가) — v1.3.0~v1.4.6 백업 `SMEMOAR4`(사진 목록 뒤 카테고리 그룹) · v1.2.0 `SMEMO3` / `SMEMOAR3` · v1.1.0 `SMEMO2` / `SMEMOAR2` · v1.0.0 `SMEMO1` / `SMEMOAR1`도 그대로 읽음(옛 파일의 아이콘은 `""`, 형식은 '모름', 그룹은 빈 목록으로 채움)
 - **카테고리 그룹 파일**(v1.3.0+): `files/vault/tag_groups.enc` — `TAGGRP1` 직렬화(그룹 `{id, name, tags[]}`)를 AES-256-GCM 암호화. AAD=`tag_groups`. 그룹 이름·카테고리 이름도 암호문으로만 저장
+- **메모 순서 파일**(v1.5.1+): `files/vault/memo_order.enc` — `MEMORD1` 직렬화(사용자가 끌어 정한 메모 ID 목록)를 AES-256-GCM 암호화. AAD=`memo_order`. 어떤 메모 ID 도 평문으로 저장하지 않으며, 없거나 손상되었으면 빈 목록으로 돌아가 기존 기본 정렬(📌 고정 → 저장 시각 최신순)을 씁니다. 앱을 잠그면 메모리에서도 비웁니다
 - **개별 메모 비밀번호**: `PBKDF2WithHmacSHA256`, 16바이트 무작위 salt, 120,000회 → 32바이트 해시(Base64)만 저장. 보기/숨기기 `👁` 입력란, 최대 64자, 힌트는 빈 문자열 대신 null
 - **빠른 확인 세션**: 메모리에서만 유지되는 만료 시각(10분). 화면을 떠나기·지금 잠그기·만료 시 즉시 해제(디스크에 저장하지 않음)
 - **사진 파일**: `files/vault/photos/<id>.enc` — 사진 바이트를 AES-256-GCM 암호화. AAD=`photo:<id>` (파일 바꿔치기 거부)
@@ -247,7 +258,7 @@ export GRADLE_USER_HOME=/workspace/.toolchain/gradle-home
 /workspace/.toolchain/gradle-8.10.2/bin/gradle testDebugUnitTest assembleDebug lintDebug
 ```
 
-- 단위 테스트 **299개** (JVM): AES-256-GCM 왕복/잘못된 키/변조·IV·태그·AAD 거부, PIN 해시/검증,
+- 단위 테스트 **326개** (JVM): AES-256-GCM 왕복/잘못된 키/변조·IV·태그·AAD 거부, PIN 해시/검증,
   백업 비밀번호 아카이브 왕복/변조 거부, 메모·사진 설명(캡션)·비밀 메모·시각 직렬화 왕복, 업데이트 URL 검증,
   v1.1.0 개별 메모 잠금(해시/검증/힌트 정규화·salt), 10분 빠른 확인 세션 만료/남은 분,
   v1.2.0 4자리 자동 제출 키패드 상태 머신(4번째 숫자 자동 제출·검증 중 입력 무시·틀림 후 초기화 재입력·입력→확인 흐름·
@@ -271,12 +282,15 @@ export GRADLE_USER_HOME=/workspace/.toolchain/gradle-home
   제목 아이콘(`MemoIcons`: 기본 32개 비어 있지 않고 유일·모두 유효, 메일·인터넷·비밀번호·은행·쇼핑·업무·여행·건강·집 포함, sanitize가 제어문자·줄바꿈·공백·양방향/제로폭 제거·8코드포인트 제한·서로게이트 안전·변형 선택자 보존, `SMEMO4` 메모·`SMEMOAR5` 백업 왕복, 잠금 필드·사진·그룹 보존, 저장 시 위험 아이콘 정리, 옛 `SMEMO3` 메모·`SMEMOAR4` 백업은 아이콘 `""`로 읽고 그룹·잠금 정보 유지),
   GitHub 아이콘 목록(`RemoteIcons`: 정상 JSON·`\uXXXX` 이스케이프 파싱, 빈 배열, 잘못된 항목·중복 거부, 망가진 JSON(제어문자·잘못된 이스케이프·짧은 `\u`·끝 쉼표·배열 아님·큰 파일) null, 내장 먼저 병합·전체 200개 제한, `countNew`, `encode`→`parse` 왕복과 특수문자 이스케이프, 저장소 `releases/icons.json` 검증, `UpdateSecurity.isAllowedIconsUrl` — 고정 HTTPS 주소만 허용),
   v1.5.0 온디바이스 번역(`TranslationPolicy`: KO/JA/EN 감지·가나/한자·섞인 글, 숫자만·전화번호·URL/이메일만·비밀번호/ID 토큰 제외, `targetLangForApp` 시스템 로케일 매핑·미지원 언어는 영어, `shouldAutoTranslate` 기능 꺼짐·비밀 메모·개별 잠금·같은 언어·번역 불가 글 제외, 제목/본문이 서로 다른 언어일 때 필드별 판단, `cacheKey` 메모 수정·언어 변경 시 무효·대소문자/지역 태그 정규화, `chunkText` 최대 길이·줄바꿈·문장 경계·서로게이트 보존),
-- 소스: `app/src/main/java/com/jihoon/safememo/` (UI·저장소·업데이트·`PinKeypadScreen.kt`·`OnDeviceTranslatorManager.kt`), `.../core/` (순수 Kotlin 암호화/백업/잠금·키패드·빠른 묶기·스크린샷 정책·번역 정책 로직)
-- 문자열 리소스: `values`(한국어 기본) · `values-ko` · `values-en` · `values-ja` — 키 340개 동일 (v1.5.0은 번역 관련 19개 추가, `settings_about_privacy` 갱신)
-- APK 크기: v1.4.7 5,898,282 bytes → **v1.5.0 72,830,861 bytes** — `com.google.mlkit:translate:17.0.3` 의 온디바이스 번역 네이티브 라이브러리(`libtranslate_jni.so`, arm64-v8a 16.4MB·armeabi-v7a 11.6MB·x86 17.3MB·x86_64 17.4MB, 압축 없이 저장)와 의존성 라이브러리 때문이며 예상된 증가입니다. 빌드 환경 메모리(4GB) 때문에 `lintDebug` 는 `clean testDebugUnitTest assembleDebug` 와 별도 실행했습니다(둘 다 성공, lint 0 errors·80 warnings — 기존 유형 + `translateSwitch` Switch 경고 1개).
+  v1.5.1 사용자 지정 메모 순서(`MemoOrder`: 저장 순서 없을 때 기본 정렬(📌 고정 → 저장 시각 최신순), 사용자 지정 순서 보존·📌 고정보다 우선, 새 메모 맨 위 최신순, `normalize`/`prune` 지워진 ID·중복·잘못된 ID 정리, `move`/`moveUp`/`moveDown` 전체 목록 이동·맨 위/맨 아래·범위 보정·잘못된 이동 무시, `reorderVisible`/`moveInSubset`/`moveUpInSubset`/`moveDownInSubset` 부분집합(전체 vs 📁 그룹 폴더) 슬롯만 교환·보이지 않는 메모 자리 유지, `canonicalFullOrder`, `encode`/`decode` `MEMORD1` 왕복·손상/잘못된 ID/과대 개수 거부, AesGcm `AAD=memo_order` 결합, 잠긴 메모 잠금 상태·`MemoCardPrivacy` 가림 규칙 불변), v1.5.1 번역 규칙 보완(`TranslationPolicy.isSkippedPair`: EN→JA 만 false, EN→JA 제목/본문 그대로 · KO→JA · JA→KO · KO→EN · JA→EN · EN→KO 는 true, 한국어 제목+영어 본문 혼합 메모는 한국어 필드만 번역),
+- 소스: `app/src/main/java/com/jihoon/safememo/` (UI·저장소·업데이트·`PinKeypadScreen.kt`·`OnDeviceTranslatorManager.kt`), `.../core/` (순수 Kotlin 암호화/백업/잠금·키패드·빠른 묶기·스크린샷 정책·번역 정책·메모 순서 로직)
+- 문자열 리소스: `values`(한국어 기본) · `values-ko` · `values-en` · `values-ja` — 키 343개 동일 (v1.5.1은 순서 이동 설명 3개 추가)
+- APK 크기: v1.5.0 72,830,861 bytes → **v1.5.1 72,848,825 bytes** (약 18KB 증가 — 순서 로직·문자열만 추가, 네이티브 라이브러리 변화 없음). 빌드 환경 메모리(4GB) 때문에 `clean testDebugUnitTest assembleDebug` 와 `lintDebug` 는 별도 실행했습니다(둘 다 성공, lint 0 errors·79 warnings — 새 코드 경고 없음).
 
 ## 이번 빌드에서 실기기로 아직 확인하지 못한 부분
 
+- Galaxy S25 Ultra에서 v1.5.1 메모 순서 이동의 실제 모습: ① 카드 왼쪽 `⠿` 손잡이(40×44dp)의 배치·터치감과 끌 때 카드가 살짝 떠오르는지, 화면 가장자리 자동 스크롤 ② 카드를 길게 누르면 살짝 들리고 진동 후 그대로 떼면 멀티 선택 / 위아래로 끌면 드래그 순서 이동으로 넘어가는지 ③ 선택 1개일 때 선택 막대 `↑`/`↓` 버튼이 좁은 화면에서 잘리지 않고 잘 동작하는지 ④ 앱을 껐다 켜도 바뀐 순서가 유지되고 `전체`와 📁 그룹 폴더에서 각각 기대한 자리로 옮겨지는지 ⑤ 잠긴 메모 🔒/🔑 마스킹이 순서 이동 중에도 그대로인지
+- Galaxy S25 Ultra에서 v1.5.1 영어 → 일본어 번역 건너뜀: 앱 언어를 日本語로 두고 영어 메모 제목·내용이 번역되지 않고 그대로 보이는지(한국어↔일본어·한국어→영어·일본어→영어·영어→한국어는 그대로 번역되는지)
 - Galaxy S25 Ultra에서 v1.5.0 온디바이스 번역의 실제 모습: 설정 → 화면의 `언어 전환 시 메모 자동 번역 (온디바이스)` 스위치와 안내 문구, 언어를 한국어↔日本語↔English로 바꿨을 때의 첫 모델 다운로드 진행 한 줄·실패 시 재시도 탭, 목록 카드의 번역 제목·미리보기·`🌐 번역` 배지, 편집기 상단 `번역 표시 중 (원본 보존)` 배너와 `원본 보기`/`번역 보기` 전환·읽기 전용 입력칸·저장 시 원본 보존, 잠긴·비밀 메모가 번역되지 않고 🔒/🔑 마스킹이 유지되는지
 - 실제 기기에서 ML Kit 번역 언어 모델 다운로드(인터넷 필요)와 오프라인 번역 품질, 그리고 앱 잠금 뒤 번역 캐시가 비워지는지
 
@@ -296,6 +310,11 @@ export GRADLE_USER_HOME=/workspace/.toolchain/gradle-home
 - Galaxy S25 Ultra에서 v1.4.7 기능의 실제 모습: ① 선택 막대의 빨간 `🗑 삭제` 버튼이 좁은 화면에서 잘리지 않는지·확인 창 개수/잠긴 메모 문구·삭제 뒤 목록과 그룹 개수 갱신·`메모 N개 삭제됨` 토스트·카테고리 칩 선택 중에는 보이지 않는지 ② 편집기 제목 왼쪽 44×44 아이콘 칩과 4열 아이콘 선택 창(32개+`없음`+`↻`)·목록 카드/그룹 폴더/그룹에 추가 체크리스트의 제목 옆 아이콘(잠긴 메모 포함) ③ `GitHub 업데이트 확인`의 아이콘 새로고침 문구와 아이콘 선택 창 `↻` 동작(실제 GitHub `releases/icons.json` 내려받기)
 
 ## 버전 기록
+
+- **v1.5.1** (versionCode 14) — 사용자 요청: "전체에서 저장된 메모 목록 순서를 마음대로 움직일 수 있게 길게 눌러 아래로 위로 이동 시킬 수 있게 만들어" · 추가 요청(#15608): "만약 제목과 내용이 영어일 경우 일본어로 변환은 하지 않아도 되니까".
+  **메모 순서 이동**: 카드 왼쪽 `⠿` 손잡이를 누르면 즉시 드래그, 카드를 길게 누른 뒤 위/아래로 끌면 드래그 순서 이동 모드, 길게 눌렀다 그냥 떼면 기존 멀티 선택 모드. 메모 1개 선택 시 선택 막대 `↑`/`↓` 버튼으로 한 칸씩 이동(전체 · 📁 그룹 폴더). 순서는 `vault/memo_order.enc`에 AES-256-GCM(AAD=`memo_order`)으로 암호화 저장되며 재시작 후에도 유지, 보이지 않는 메모 자리는 그대로 두고 보이는 부분집합 안에서만 이동, 새 메모는 맨 위 최신순, 지워진 ID 정리, 📌 고정은 맨 위로 이동.
+  **영어 → 일본어 번역 건너뜀**: `TranslationPolicy.isSkippedPair` — 원문이 영어(EN)인 제목·본문은 대상이 일본어(JA)일 때 번역하지 않고 영어 그대로 둡니다. KO↔JA · KO→EN · JA→EN · EN→KO 는 그대로 번역합니다.
+  `AppUpdateManager.MAX_APK_BYTES` 80MiB → 120MiB. core `MemoOrder` + `MemoOrderTest` 25개, `TranslationPolicyTest` 2개 추가(총 326개 통과), lint 0 errors, 문자열 3개 추가(4개 파일 동일 키 343개). APK 72,848,825 bytes, 같은 키스토어로 서명해 덮어쓰기 업데이트 시 메모·사진·PIN·아이콘·키패드·그룹·번역 설정 유지.
 
 - **v1.5.0** (versionCode 13) — 사용자 요청: "그리고 언어를 전환하면 제목 과 내용이 전환한 언어로 변환 되게 (한국에서 일본어, 한국에서 영어) 등등" · 선택: "온디바이스 언어 전환 시 번역 표시 (원본 복구 가능, 잠긴 메모 제외)".
   **언어 전환 시 자동 번역**: 설정 → 화면 → 언어로 한국어↔日本語↔English를 바꾸면 잠기지 않은 메모의 제목·내용을 Google ML Kit 온디바이스(오프라인) 번역으로 휴대폰 안에서만 번역해 목록 카드(작은 `🌐 번역` 배지)와 메모 화면에 보여 줍니다. 메모 글은 어떤 클라우드·서버로도 전송하지 않으며, 처음 한 번 번역 언어 모델 파일만 내려받습니다(진행·실패 한 줄 상태, 탭으로 재시도).

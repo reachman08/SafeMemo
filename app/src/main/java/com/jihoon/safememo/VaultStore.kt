@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import com.jihoon.safememo.core.AesGcm
 import com.jihoon.safememo.core.ArchiveCodec
+import com.jihoon.safememo.core.MemoOrder
 import com.jihoon.safememo.core.MemoRecord
 import com.jihoon.safememo.core.TagGroup
 import com.jihoon.safememo.core.TagGroups
@@ -23,6 +24,9 @@ import javax.crypto.SecretKey
  *   복호화는 메모리에서만 하며 갤러리/공용 저장소에 절대 쓰지 않는다.
  * - 카테고리 그룹(v1.3.0+): vault/tag_groups.enc — 그룹 목록(ArchiveCodec.encodeTagGroups)을
  *   AES-256-GCM 암호화. AAD = "tag_groups". 그룹 이름·카테고리 이름도 암호문으로만 저장된다.
+ * - 사용자 지정 메모 순서(v1.5.1+): vault/memo_order.enc — 메모 ID 순서(MemoOrder.encode)를
+ *   AES-256-GCM 암호화. AAD = "memo_order". 어떤 메모 ID 도 평문으로 남지 않는다.
+ *   파일이 없거나 손상되었으면 빈 목록을 돌려줘 기존 기본 정렬로 자연스럽게 돌아간다.
  * - 모든 파일은 매번 새 무작위 IV 로 암호화되고, 임시 파일에 쓴 뒤 원자적으로 교체한다.
  */
 class VaultStore(context: Context) {
@@ -32,6 +36,7 @@ class VaultStore(context: Context) {
     private val memoDir = File(vaultDir, "memos").apply { mkdirs() }
     private val photoDir = File(vaultDir, "photos").apply { mkdirs() }
     private val tagGroupsFile = File(vaultDir, "tag_groups.enc")
+    private val memoOrderFile = File(vaultDir, MemoOrder.FILE_NAME)
 
     private fun keyStore(): KeyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
@@ -57,6 +62,7 @@ class VaultStore(context: Context) {
     private fun aadMemo(id: String): ByteArray = "memo:$id".toByteArray(Charsets.UTF_8)
     private fun aadPhoto(id: String): ByteArray = "photo:$id".toByteArray(Charsets.UTF_8)
     private fun aadTagGroups(): ByteArray = "tag_groups".toByteArray(Charsets.UTF_8)
+    private fun aadMemoOrder(): ByteArray = MemoOrder.AAD.toByteArray(Charsets.UTF_8)
 
     private fun memoFile(id: String) = File(memoDir, "$id.enc")
     private fun photoFile(id: String) = File(photoDir, "$id.enc")
@@ -162,10 +168,38 @@ class VaultStore(context: Context) {
         }
     }
 
+    // ---------- 사용자 지정 메모 순서 (v1.5.1+) ----------
+
+    /**
+     * 사용자가 끌어서 정한 메모 순서를 암호화해 저장한다.
+     * 저장 전에 지금 vault 에 없는(지워진) 메모 ID 는 조용히 정리한다.
+     */
+    fun saveMemoOrder(order: List<String>) {
+        val existing = memoDir.listFiles { f -> f.isFile && f.name.endsWith(".enc") }
+            ?.mapNotNull { f -> f.name.removeSuffix(".enc").takeIf { isSafeId(it) } }
+            ?.toSet() ?: emptySet()
+        val clean = MemoOrder.prune(order, existing)
+        val plain = MemoOrder.encode(clean)
+        val blob = AesGcm.encrypt(getOrCreateKey(), plain, aadMemoOrder())
+        writeAtomic(memoOrderFile, blob)
+    }
+
+    /** 저장된 사용자 지정 순서. 파일이 없거나(이전 버전에서 업데이트) 손상되었으면 빈 목록 → 기본 정렬. */
+    fun loadMemoOrder(): List<String> {
+        if (!memoOrderFile.isFile) return emptyList()
+        return try {
+            val plain = AesGcm.decrypt(getOrCreateKey(), memoOrderFile.readBytes(), aadMemoOrder())
+            MemoOrder.normalize(MemoOrder.decode(plain))
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
     fun clearAllData() {
         memoDir.listFiles()?.forEach { it.delete() }
         photoDir.listFiles()?.forEach { it.delete() }
         tagGroupsFile.delete()
+        memoOrderFile.delete()
     }
 
     companion object {
