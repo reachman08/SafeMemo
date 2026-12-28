@@ -65,6 +65,34 @@ object TagGroups {
         return group.copy(name = n, tags = normalizeTags(tags))
     }
 
+    /**
+     * v1.4.4: 기존 그룹에 카테고리(태그)들을 합친 새 그룹.
+     * - 기존 태그는 그대로 두고 뒤에 덧붙인다 (기존 순서 유지)
+     * - 정규화(앞뒤 공백·'#' 제거) 후 대소문자 무시 중복 제거, 최대 60개
+     * - 한 카테고리가 여러 그룹에 동시에 들어갈 수 있다 (다른 그룹은 건드리지 않음)
+     */
+    fun withAddedTags(group: TagGroup, tags: List<String>): TagGroup =
+        group.copy(tags = normalizeTags(group.tags + tags))
+
+    /**
+     * v1.4.4: 그룹에 메모를 넣을 때 붙일 대표 태그.
+     * - 그룹에 태그가 있으면 첫 번째 태그(정규화)
+     * - 태그가 하나도 없으면 그룹 이름을 태그로 정규화한 것
+     */
+    fun primaryTag(group: TagGroup): String =
+        normalizeTags(group.tags).firstOrNull() ?: normalizeTag(group.name)
+
+    /**
+     * v1.4.4: 그룹에 태그가 하나도 없으면 대표 태그(그룹 이름)를 그룹 자신의 태그로도 넣어 준다.
+     * 그래야 대표 태그를 붙여 넣은 메모가 그 그룹 안에 실제로 보인다.
+     */
+    fun ensurePrimaryTag(group: TagGroup): TagGroup {
+        if (normalizeTags(group.tags).isNotEmpty()) return group
+        val t = normalizeTag(group.name)
+        if (t.isEmpty()) return group
+        return group.copy(tags = listOf(t))
+    }
+
     /** 파일 이름·그룹 ID 로 안전한지 (경로 이탈 차단) */
     fun isValidId(id: String): Boolean {
         if (id.isEmpty() || id.length > 64) return false

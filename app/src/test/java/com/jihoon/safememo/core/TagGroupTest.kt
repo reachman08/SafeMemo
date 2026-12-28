@@ -579,4 +579,40 @@ class TagGroupTest {
         // 메모 병합도 그대로 동작한다
         assertEquals(listOf("m-a", "m-b"), ArchiveMerger.merge(emptyList(), decoded.memos).map { it.id })
     }
+
+    // ---------- v1.4.4: 기존 그룹에 태그 합치기 · 대표 태그 ----------
+
+    @Test
+    fun withAddedTags_keepsExistingOrderAndDedupesCaseInsensitively() {
+        val g = TagGroup("g-1", "중요", listOf("A목록", "C목록"))
+        val out = TagGroups.withAddedTags(g, listOf(" C목록 ", "#a목록", "B목록", "b목록", "", "  "))
+        assertEquals(listOf("A목록", "C목록", "B목록"), out.tags)
+        assertEquals("g-1", out.id)
+        assertEquals("중요", out.name)
+    }
+
+    @Test
+    fun withAddedTags_addsTagsAndRespectsMaxTags() {
+        val g = TagGroup("g-1", "업무", listOf("A목록"))
+        assertEquals(listOf("A목록", "B목록", "C목록"), TagGroups.withAddedTags(g, listOf("B목록", "C목록")).tags)
+        val full = TagGroup("g-2", "가득", (1..TagGroups.MAX_TAGS).map { "태그$it" })
+        val out = TagGroups.withAddedTags(full, listOf("새태그"))
+        assertEquals(TagGroups.MAX_TAGS, out.tags.size)
+        assertFalse(out.tags.contains("새태그"))
+    }
+
+    @Test
+    fun primaryTag_usesFirstTagThenNormalizedGroupName() {
+        assertEquals("A목록", TagGroups.primaryTag(TagGroup("g", "중요", listOf(" #A목록 ", "C목록"))))
+        assertEquals("임시 폴더", TagGroups.primaryTag(TagGroup("g", "  #임시 폴더 ", emptyList())))
+        assertEquals("빈태그", TagGroups.primaryTag(TagGroup("g", "빈태그", listOf("  ", "#"))))
+    }
+
+    @Test
+    fun ensurePrimaryTag_onlyTouchesGroupsWithoutTags() {
+        val empty = TagGroup("g-1", "임시", emptyList())
+        assertEquals(listOf("임시"), TagGroups.ensurePrimaryTag(empty).tags)
+        val normal = TagGroup("g-2", "중요", listOf("A목록"))
+        assertEquals(normal, TagGroups.ensurePrimaryTag(normal))
+    }
 }

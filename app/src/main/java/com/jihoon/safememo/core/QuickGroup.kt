@@ -26,6 +26,12 @@ import java.util.Locale
 /** v1.4.1: '+ 그룹' · '+ 새 그룹' 을 눌렀을 때 바로 들어갈 빠른 선택 모드 */
 enum class QuickPickMode { TAGS, MEMOS, NONE }
 
+/** v1.4.4: 고른 메모들을 기존 그룹에 넣은 결과 — 메모마다 붙인 그룹 대표 태그와 바뀐 메모 목록 */
+data class GroupAddPlan(
+    val tag: String,
+    val updatedMemos: List<MemoRecord>
+)
+
 data class QuickGroupPlan(
     /** 새로 만들 그룹 (ID·이름·태그가 모두 채워져 있다) */
     val group: TagGroup,
@@ -200,6 +206,55 @@ object QuickGroups {
     /** v1.4.2: 새로 만든 그룹을 맨 앞에 둔다 — 필터 바에서 새 📁 그룹 칩이 바로 보이도록 */
     fun prependGroup(existing: List<TagGroup>, group: TagGroup): List<TagGroup> =
         listOf(group) + existing.filterNot { it.id == group.id }
+
+    // ---------------------------------------------------------------- v1.4.4 기존 그룹에 추가
+
+    /**
+     * v1.4.4: 기존 그룹에 추가는 1개 이상 선택 + 그룹이 1개 이상 있을 때 가능.
+     * (새 그룹으로 묶기 [canBundle] 는 계속 2개 이상)
+     */
+    fun canAddToExistingGroup(selectedCount: Int, groupCount: Int): Boolean =
+        selectedCount >= 1 && groupCount >= 1
+
+    /**
+     * v1.4.4: 그룹 폴더에 아직 들어 있지 않은 후보 메모 목록.
+     * - 이 그룹의 어떤 태그든 하나라도 가진 메모([TagGroups.matches])는 제외
+     * - 어느 그룹에도 없는 메모(폴더 없음)를 먼저, 다른 그룹에 들어 있는 메모를 뒤에
+     * - 각 묶음 안에서는 고정 우선, 최근 저장 순
+     */
+    fun candidatesForGroup(
+        allMemos: List<MemoRecord>,
+        group: TagGroup,
+        allGroups: List<TagGroup>
+    ): List<MemoRecord> {
+        val otherGroups = allGroups.filterNot { it.id == group.id }
+        return allMemos
+            .distinctBy { it.id }
+            .filterNot { TagGroups.matches(it, group) }
+            .sortedWith(
+                compareBy<MemoRecord> { if (TagGroups.belongsToAnyGroup(it, otherGroups)) 1 else 0 }
+                    .thenByDescending { it.pinned }
+                    .thenByDescending { it.updatedAt }
+            )
+    }
+
+    /**
+     * v1.4.4: 고른 메모들을 기존 그룹에 넣는다 — 그룹 대표 태그([TagGroups.primaryTag])를
+     * 기존 태그를 지우지 않고 덧붙인다(이미 있으면 그대로). 잠금 상태·isSecret·나머지 필드는 그대로.
+     */
+    fun addMemosToGroup(selected: List<MemoRecord>, group: TagGroup): GroupAddPlan {
+        val tag = TagGroups.primaryTag(group)
+        val chosen = selected.distinctBy { it.id }
+        return GroupAddPlan(tag = tag, updatedMemos = chosen.map { addTag(it, tag) })
+    }
+
+    /** v1.4.4: 고른 카테고리(태그)들을 기존 그룹에 합친 새 그룹 목록 (다른 그룹은 그대로) */
+    fun addTagsToGroup(groups: List<TagGroup>, groupId: String, tags: List<String>): List<TagGroup> =
+        groups.map { if (it.id == groupId) TagGroups.withAddedTags(it, tags) else it }
+
+    /** v1.4.4: 그룹에 들어 있는 메모 수 — 그룹 목록의 `📁 이름 (N)` 표시용 */
+    fun countMemosInGroup(memos: List<MemoRecord>, group: TagGroup): Int =
+        memos.count { TagGroups.matches(it, group) }
 
     /** 이름을 max 자 이하로 자른다 (서로게이트 쌍을 반으로 가르지 않고, 끝 공백 제거) */
     private fun truncateName(raw: String, max: Int = MAX_NAME_LENGTH): String {

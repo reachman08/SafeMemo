@@ -166,6 +166,8 @@ class MainActivity : FragmentActivity() {
     private var listSelectionCount: TextView? = null
     private var listBundleBtn: TextView? = null
     private var listNewBtn: TextView? = null
+    /** v1.4.4: 선택 모드에서 기존 그룹에 추가 (1개 이상 선택 + 그룹 1개 이상일 때만 보임) */
+    private var listAddGroupBtn: TextView? = null
     /** v1.4.1: 선택 모드 한 줄 안내 배너 ("묶을 항목 2개 이상을 눌러 선택하세요") */
     private var listSelectionHint: TextView? = null
     private var snackbarView: View? = null
@@ -1112,6 +1114,7 @@ class MainActivity : FragmentActivity() {
         screenHost.removeAllViews()
         listCardsHost = null; listTagRow = null; listTagScroll = null; listCountLabel = null; listQuickPill = null
         listSelectionBar = null; listSelectionCount = null; listBundleBtn = null; listNewBtn = null
+        listAddGroupBtn = null
         listSelectionHint = null
         clearSelectionState()
         dismissSnackbar()
@@ -1222,6 +1225,7 @@ class MainActivity : FragmentActivity() {
         root.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
 
         // 왼손잡이 배려: 주요 동작(+ 새 메모)은 왼쪽 아래
+        // v1.4.4: 그룹 폴더 안에서 '+ 새 메모'를 누르면 그 그룹의 대표 태그가 미리 붙어 폴더 안에 저장된다
         val newBtn = btn(
             getString(R.string.list_new_memo),
             rippleBg(rounded(pal.accent, 18f), rippleOnAccent()),
@@ -1229,7 +1233,7 @@ class MainActivity : FragmentActivity() {
         ).apply {
             elevation = dp(6).toFloat()
             setPadding(dp(26), 0, dp(26), 0)
-            setOnClickListener { openNewMemo() }
+            setOnClickListener { openNewMemoForCurrentView() }
         }
         root.addView(newBtn, FrameLayout.LayoutParams(WRAP, dp(58), Gravity.BOTTOM or Gravity.START).also {
             it.setMargins(dp(18), 0, 0, dp(22))
@@ -1237,30 +1241,46 @@ class MainActivity : FragmentActivity() {
         listNewBtn = newBtn
 
         // v1.4.0: 길게 눌러 고른 항목을 왼쪽 아래 떠 있는 막대에서 한 번에 묶는다 (제목 입력 없음)
+        // v1.4.4: 기존 그룹이 있으면 '➕ 그룹에 추가'가 함께 보인다 (1개부터). 취소는 윗줄 오른쪽으로 옮겨 두 버튼이 나란히 들어간다.
         val selCount = tv("", 13f, pal.accent, true)
         val bundleBtn = btn(
             getString(R.string.quick_bundle_btn),
             rippleBg(rounded(pal.accent, 14f), rippleOnAccent()),
-            pal.onAccent, 16f, 46
+            pal.onAccent, 15f, 46
         ).apply {
-            setPadding(dp(16), 0, dp(16), 0)
+            setPadding(dp(12), 0, dp(12), 0)
             setOnClickListener { onBundleClick() }
         }
-        val cancelBtn = tv(getString(R.string.quick_cancel_btn), 15f, pal.textSecondary, true, Gravity.CENTER).apply {
+        val addGroupBtn = btn(
+            getString(R.string.group_add_to_btn),
+            rippleBg(rounded(pal.surface, 14f, pal.accent, 1.5f), pal.ripple),
+            pal.accent, 15f, 46
+        ).apply {
+            setPadding(dp(12), 0, dp(12), 0)
+            visibility = View.GONE
+            setOnClickListener { onAddToGroupClick() }
+        }
+        val cancelBtn = tv(getString(R.string.quick_cancel_btn), 14f, pal.textSecondary, true, Gravity.CENTER).apply {
             background = rippleBg(rounded(pal.surface, 12f, pal.border, 1f), pal.ripple)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            minHeight = dp(46)
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+            minHeight = dp(40)
             gravity = Gravity.CENTER
             isClickable = true
             isFocusable = true
             setOnClickListener { exitSelectionMode() }
         }
+        val selTopRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        selTopRow.addView(selCount, LinearLayout.LayoutParams(0, WRAP, 1f))
+        selTopRow.addView(cancelBtn, lpWrap().also { it.marginStart = dp(8) })
         val selRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         selRow.addView(bundleBtn, lpWrap())
-        selRow.addView(cancelBtn, lpWrap().also { it.marginStart = dp(8) })
+        selRow.addView(addGroupBtn, lpWrap().also { it.marginStart = dp(6) })
         val selBar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = rounded(pal.surface2, 20f, pal.accent, 1.5f)
@@ -1269,7 +1289,7 @@ class MainActivity : FragmentActivity() {
             visibility = View.GONE
             alpha = 0f
         }
-        selBar.addView(selCount)
+        selBar.addView(selTopRow, lpMatch())
         selBar.addView(selRow, lpWrap().also { it.topMargin = dp(6) })
         root.addView(selBar, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.START).also {
             it.setMargins(dp(18), 0, dp(18), dp(22))
@@ -1277,6 +1297,7 @@ class MainActivity : FragmentActivity() {
         listSelectionBar = selBar
         listSelectionCount = selCount
         listBundleBtn = bundleBtn
+        listAddGroupBtn = addGroupBtn
 
         screenHost.addView(root)
         refreshList()
@@ -1356,6 +1377,35 @@ class MainActivity : FragmentActivity() {
             isFocusable = true
             setOnClickListener { beginQuickGroupPick() }
         }
+
+    /**
+     * v1.4.4: 그룹 폴더 안에 보여 주는 왼쪽 정렬 '+ 추가' 알약 버튼.
+     * 메모가 있을 때도, 비어 있을 때도 항상 보인다.
+     */
+    private fun groupAddPill(group: TagGroup): TextView =
+        btn(
+            getString(R.string.group_add_btn),
+            rippleBg(rounded(pal.accent, 16f), rippleOnAccent()),
+            pal.onAccent, 16f, 46
+        ).apply {
+            setPadding(dp(20), 0, dp(20), 0)
+            contentDescription = getString(R.string.group_add_pill_desc, group.name)
+            setOnClickListener { showGroupAddSheet(group) }
+        }
+
+    /**
+     * v1.4.4 대화상자용 ScrollView — 내용이 짧으면 내용 높이에 맞추고,
+     * 길면 maxHeight 안에서 스크롤한다.
+     */
+    private class MaxHeightScrollView(context: Context) : ScrollView(context) {
+        var maxHeight: Int = 0
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val capped = if (maxHeight > 0) View.MeasureSpec.makeMeasureSpec(maxHeight, View.MeasureSpec.AT_MOST)
+            else heightMeasureSpec
+            super.onMeasure(widthMeasureSpec, capped)
+        }
+    }
 
     private fun refreshList() {
         val host = listCardsHost ?: return
@@ -1477,6 +1527,14 @@ class MainActivity : FragmentActivity() {
         scheduleQuickTick(quickActive, now)
         updateSelectionBar()
 
+        // v1.4.4: 그룹 폴더 안이면 왼쪽 정렬 '+ 추가' 알약 버튼 — 메모가 있어도 없어도 항상 보인다
+        if (activeGroup != null && selectionMode == null) {
+            host.addView(
+                groupAddPill(activeGroup),
+                LinearLayout.LayoutParams(WRAP, dp(46)).also { it.bottomMargin = dp(10) }
+            )
+        }
+
         if (filtered.isEmpty()) {
             val msg = when {
                 memos.isEmpty() && q.isEmpty() && activeTag == null && activeGroup == null -> getString(R.string.list_empty)
@@ -1487,7 +1545,7 @@ class MainActivity : FragmentActivity() {
                 else -> getString(R.string.list_no_results)
             }
             val emptyView = tv(msg, 17f, pal.textSecondary, false, Gravity.CENTER).apply { setLineSpacing(0f, 1.3f) }
-            host.addView(emptyView, lpMatch().also { it.topMargin = dp(80) })
+            host.addView(emptyView, lpMatch().also { it.topMargin = dp(if (activeGroup != null) 24 else 80) })
             return
         }
         for (m in filtered) {
@@ -1603,14 +1661,23 @@ class MainActivity : FragmentActivity() {
             return
         }
         val count = if (mode == SELECT_TAGS) selectedTagMap.size else selectedMemoIds.size
+        val canAddToGroup = QuickGroups.canAddToExistingGroup(count, tagGroups.size)
         // v1.4.1: 2개 미만일 때는 한 줄 힌트 배너를 보여 주고, 2개 이상 고르면 숨긴다
         // v1.4.2: 모드에 맞는 문구로 바꿔 준다 (카테고리 칩 선택 vs 메모 카드 선택)
+        // v1.4.4: 1개만 골랐고 기존 그룹이 있으면 '➕ 그룹에 추가'로 바로 넣을 수 있다고 알려 준다
         if (hint != null) {
-            hint.text = getString(if (mode == SELECT_TAGS) R.string.quick_select_hint_tags else R.string.quick_select_hint)
+            hint.text = if (canAddToGroup && count < QuickGroups.MIN_SELECTION) getString(R.string.quick_select_hint_one)
+            else getString(if (mode == SELECT_TAGS) R.string.quick_select_hint_tags else R.string.quick_select_hint)
             hint.visibility = if (count < QuickGroups.MIN_SELECTION) View.VISIBLE else View.GONE
         }
         listSelectionCount?.text = getString(R.string.quick_select_count, count)
         val can = QuickGroups.canBundle(count)
+        // v1.4.4: 기존 그룹이 1개 이상이고 1개 이상 선택했을 때만 '➕ 그룹에 추가' 버튼이 보인다
+        listAddGroupBtn?.let { b ->
+            b.visibility = if (canAddToGroup) View.VISIBLE else View.GONE
+            b.isEnabled = canAddToGroup
+            b.isClickable = canAddToGroup
+        }
         listBundleBtn?.let { b ->
             b.isEnabled = can
             b.isClickable = can
@@ -1750,6 +1817,401 @@ class MainActivity : FragmentActivity() {
         showSnackbar(msg, getString(R.string.quick_rename_action)) {
             val current = tagGroups.firstOrNull { it.id == groupId } ?: return@showSnackbar
             showGroupRenameDialog(current, null)
+        }
+    }
+
+    // ---------------------------------------------------------------- v1.4.4 기존 그룹에 메모·카테고리 추가
+
+    /** v1.4.4: 그룹 폴더 '+ 추가' → 빠른 선택 시트 (기존 메모 넣기 / 이 그룹에 새 메모 작성) */
+    private fun showGroupAddSheet(group: TagGroup) {
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(8), dp(18), dp(6))
+        }
+        val existingBtn = btn(
+            getString(R.string.group_add_existing_btn),
+            rippleBg(rounded(pal.surface2, 14f, pal.accent, 1.5f), pal.ripple),
+            pal.accent, 17f, 54
+        ).apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setPadding(dp(16), 0, dp(16), 0)
+        }
+        val writeBtn = btn(
+            getString(R.string.group_add_new_btn),
+            rippleBg(rounded(pal.surface2, 14f, pal.border, 1f), pal.ripple),
+            pal.text, 17f, 54
+        ).apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setPadding(dp(16), 0, dp(16), 0)
+        }
+        col.addView(existingBtn, lpMatch())
+        col.addView(writeBtn, lpMatch().also { it.topMargin = dp(8) })
+        val dlg = AlertDialog.Builder(this)
+            .setTitle(getString(R.string.group_add_sheet_title, group.name))
+            .setView(col)
+            .setNegativeButton(R.string.common_close, null)
+            .create()
+        existingBtn.setOnClickListener {
+            try {
+                dlg.dismiss()
+            } catch (_: Throwable) {
+            }
+            showGroupAddCandidatesDialog(group)
+        }
+        writeBtn.setOnClickListener {
+            try {
+                dlg.dismiss()
+            } catch (_: Throwable) {
+            }
+            openNewMemoInGroup(group)
+        }
+        dlg.setOnDismissListener { shownDialogs.remove(dlg) }
+        dlg.show()
+        shownDialogs.add(dlg)
+    }
+
+    /**
+     * v1.4.4: 그룹에 아직 없는 메모를 골라 넣는 체크리스트 대화상자.
+     * 그룹 없는 메모가 먼저, 다른 그룹에 든 메모가 뒤에 온다.
+     * 개인정보 보호: 잠긴 메모(비밀 메모·개별 비밀번호)는 제목 + 🔒/🔑 + 저장 날짜만 보여 준다.
+     */
+    private fun showGroupAddCandidatesDialog(group: TagGroup) {
+        val candidates = QuickGroups.candidatesForGroup(memos, group, tagGroups)
+        if (candidates.isEmpty()) {
+            showAlertText(getString(R.string.group_add_no_candidates))
+            return
+        }
+        val picked = LinkedHashSet<String>()
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(6), dp(16), dp(4))
+        }
+        val dlgRef = arrayOfNulls<AlertDialog>(1)
+        val confirmRef = arrayOfNulls<TextView>(1)
+        val refreshConfirm = Runnable {
+            val b = confirmRef[0] ?: return@Runnable
+            val n = picked.size
+            val enabled = n > 0
+            b.text = getString(R.string.group_add_confirm_btn, n)
+            b.isEnabled = enabled
+            b.isClickable = enabled
+            b.alpha = if (enabled) 1f else 0.4f
+            b.background = rippleBg(
+                rounded(if (enabled) pal.accent else pal.chip, 14f, if (enabled) null else pal.border, 1f),
+                if (enabled) rippleOnAccent() else pal.ripple
+            )
+            b.setTextColor(if (enabled) pal.onAccent else pal.textTertiary)
+        }
+
+        for (m in candidates) {
+            val privacy = MemoCardPrivacy.visibilityFor(m)
+            val locked = privacy.showLockIcon
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isClickable = true
+                isFocusable = true
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+            }
+            val badge = tv("", 15f, pal.accent, true, Gravity.CENTER)
+            fun styleRow(pickedNow: Boolean) {
+                row.background = rippleBg(
+                    rounded(
+                        if (pickedNow) pal.chip else pal.surface,
+                        14f,
+                        if (pickedNow) pal.accent else pal.border,
+                        if (pickedNow) 2f else 1f
+                    ),
+                    pal.ripple
+                )
+                badge.text = if (pickedNow) "✓" else ""
+                badge.setTextColor(if (pickedNow) pal.onAccent else pal.accent)
+                badge.background = rounded(
+                    if (pickedNow) pal.accent else Color.TRANSPARENT,
+                    13f,
+                    if (pickedNow) null else pal.accent,
+                    1.5f
+                )
+            }
+            styleRow(false)
+            row.addView(badge, LinearLayout.LayoutParams(dp(26), dp(26)).also { it.marginEnd = dp(10) })
+            val textCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            val titleRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val titleText = if (m.title.isBlank()) getString(R.string.list_no_title) else m.title
+            titleRow.addView(
+                tv(titleText, 17f, pal.text, true).apply {
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                },
+                LinearLayout.LayoutParams(0, WRAP, 1f)
+            )
+            if (locked) {
+                // 잠긴 메모는 제목 옆에 🔒/🔑 만 (본문·사진·태그는 절대 표시하지 않음)
+                titleRow.addView(
+                    tv(privacy.lockIcon ?: MemoCardPrivacy.ICON_SECRET, 15f, pal.accent).apply {
+                        setPadding(dp(6), 0, dp(2), 0)
+                    }
+                )
+            }
+            textCol.addView(titleRow, lpMatch())
+            if (privacy.showBody) {
+                val previewText = if (m.body.isBlank()) getString(R.string.list_no_body) else m.body.replace('\n', ' ')
+                textCol.addView(
+                    tv(previewText, 14f, pal.textSecondary).apply {
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    },
+                    lpMatch().also { it.topMargin = dp(2) }
+                )
+            }
+            textCol.addView(
+                tv(getString(R.string.list_saved_at, formatDate(m.updatedAt)), 13f, pal.textSecondary).apply { maxLines = 1 },
+                lpMatch().also { it.topMargin = dp(3) }
+            )
+            row.addView(textCol, LinearLayout.LayoutParams(0, WRAP, 1f))
+            row.setOnClickListener {
+                val nowPicked = if (picked.contains(m.id)) {
+                    picked.remove(m.id)
+                    false
+                } else {
+                    picked.add(m.id)
+                    true
+                }
+                styleRow(nowPicked)
+                refreshConfirm.run()
+            }
+            col.addView(row, lpMatch().also { it.bottomMargin = dp(8) })
+        }
+
+        val listScroll = MaxHeightScrollView(this).apply {
+            maxHeight = dp(340)
+            addView(col, ViewGroup.LayoutParams(MATCH, WRAP))
+        }
+        // 왼손잡이 배려: 확인 '추가 (N)' 버튼은 왼쪽 아래
+        val bottom = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(4), dp(16), dp(4))
+        }
+        val confirmBtn = btn(
+            getString(R.string.group_add_confirm_btn, 0),
+            rippleBg(rounded(pal.chip, 14f, pal.border, 1f), pal.ripple),
+            pal.textTertiary, 16f, 48
+        ).apply {
+            setPadding(dp(20), 0, dp(20), 0)
+            isEnabled = false
+            isClickable = false
+            alpha = 0.4f
+            setOnClickListener {
+                if (picked.isEmpty()) return@setOnClickListener
+                val ids = picked.toList()
+                try {
+                    dlgRef[0]?.dismiss()
+                } catch (_: Throwable) {
+                }
+                commitMemosIntoGroup(ids, group.id) { added, g ->
+                    showSnackbar(getString(R.string.group_memos_added_msg, g.name, added), null, null)
+                }
+            }
+        }
+        confirmRef[0] = confirmBtn
+        bottom.addView(confirmBtn, lpWrap())
+        val cancelBtn = tv(getString(R.string.common_cancel), 14f, pal.textSecondary, true, Gravity.CENTER).apply {
+            background = rippleBg(rounded(pal.surface, 12f, pal.border, 1f), pal.ripple)
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            minHeight = dp(44)
+            gravity = Gravity.CENTER
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                try {
+                    dlgRef[0]?.dismiss()
+                } catch (_: Throwable) {
+                }
+            }
+        }
+        bottom.addView(cancelBtn, lpWrap().also { it.marginStart = dp(8) })
+
+        val rootCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        rootCol.addView(listScroll, lpMatch())
+        rootCol.addView(bottom, lpMatch())
+
+        val dlg = AlertDialog.Builder(this)
+            .setTitle(getString(R.string.group_add_pick_title, group.name))
+            .setView(rootCol)
+            .create()
+        dlgRef[0] = dlg
+        dlg.setOnDismissListener { shownDialogs.remove(dlg) }
+        dlg.show()
+        shownDialogs.add(dlg)
+    }
+
+    /**
+     * v1.4.4: 태그가 하나도 없는 그룹이면 대표 태그(정규화한 그룹 이름)를 그룹 태그로 추가해 둠.
+     * 그래야 대표 태그를 붙여 넣은 메모가 그 그룹 폴더 안에 실제로 보인다.
+     */
+    private fun ensureGroupPrimaryTag(groupId: String): TagGroup? {
+        val g = tagGroups.firstOrNull { it.id == groupId } ?: return null
+        val target = TagGroups.ensurePrimaryTag(g)
+        if (target != g) {
+            val next = tagGroups.toMutableList()
+            val idx = next.indexOfFirst { it.id == g.id }
+            if (idx >= 0) next[idx] = target
+            tagGroups.clear()
+            tagGroups.addAll(next)
+            worker.execute {
+                try {
+                    vault.saveTagGroups(next)
+                } catch (_: Throwable) {
+                }
+            }
+        }
+        return target
+    }
+
+    /**
+     * v1.4.4: 고른 메모들을 기존 그룹 폴더에 넣는다 — 그룹 대표 태그를 기존 태그를 지우지 않고 붙인다.
+     * 잠금 상태·isSecret·나머지 필드는 그대로. 모두 저장한 뒤에만 메모리에 반영하고
+     * 그 그룹 폴더로 전환해 바로 다시 그린다.
+     */
+    private fun commitMemosIntoGroup(
+        memoIds: Collection<String>,
+        groupId: String,
+        onDone: ((addedCount: Int, group: TagGroup) -> Unit)? = null
+    ) {
+        val target = ensureGroupPrimaryTag(groupId) ?: return
+        val selected = memos.filter { memoIds.contains(it.id) }
+        if (selected.isEmpty()) {
+            showToast(R.string.quick_no_items)
+            return
+        }
+        val plan = QuickGroups.addMemosToGroup(selected, target)
+        // 태그가 실제로 새로 붙은 메모만 저장한다 (이미 그룹에 있던 메모는 그대로)
+        val toSave = plan.updatedMemos.filter { updated -> memos.firstOrNull { it.id == updated.id } != updated }
+        val addedCount = plan.updatedMemos.count { TagGroups.matches(it, target) }
+        hapticConfirm()
+        clearSelectionState()
+        if (currentScreen == SCREEN_LIST) refreshList()
+        worker.execute {
+            try {
+                for (m in toSave) vault.saveMemo(m)
+            } catch (e: Throwable) {
+                main.post {
+                    showAlertText(getString(R.string.editor_save_failed, e.message ?: e.javaClass.simpleName))
+                }
+                return@execute
+            }
+            main.post {
+                if (!Session.unlocked) return@post
+                for (u in toSave) {
+                    val idx = memos.indexOfFirst { it.id == u.id }
+                    if (idx >= 0) memos[idx] = u
+                }
+                activeGroupId = target.id
+                activeTag = null
+                if (currentScreen == SCREEN_LIST) refreshList()
+                onDone?.invoke(addedCount, target)
+            }
+        }
+    }
+
+    /** v1.4.4: 그룹 폴더의 '+ 추가' → '이 그룹에 새 메모 작성' : 그룹 대표 태그를 미리 붙여 편집기를 연다 */
+    private fun openNewMemoInGroup(group: TagGroup) {
+        val target = ensureGroupPrimaryTag(group.id) ?: group
+        openNewMemo(prefillTags = listOf(TagGroups.primaryTag(target)))
+    }
+
+    /** v1.4.4: 목록의 '+ 새 메모' — 그룹 폴더 안이면 그 그룹의 대표 태그를 미리 붙여 폴더 안에 저장되게 한다 */
+    private fun openNewMemoForCurrentView() {
+        val g = activeGroupId?.let { id -> tagGroups.firstOrNull { it.id == id } }
+        if (g != null) openNewMemoInGroup(g) else openNewMemo()
+    }
+
+    /** v1.4.4: 선택 막대 '➕ 그룹에 추가' — 1개 이상 선택 + 기존 그룹 1개 이상일 때 */
+    private fun onAddToGroupClick() {
+        val count = if (selectionMode == SELECT_TAGS) selectedTagMap.size else selectedMemoIds.size
+        if (!QuickGroups.canAddToExistingGroup(count, tagGroups.size)) return
+        showExistingGroupPicker()
+    }
+
+    /** v1.4.4: 기존 그룹 폴더를 한 번에 고르는 목록 (`📁 이름 (N)`) — 누르면 바로 넣는다 */
+    private fun showExistingGroupPicker() {
+        if (tagGroups.isEmpty()) return
+        val groups = tagGroups.toList()
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(6), dp(16), dp(4))
+        }
+        val scroll = MaxHeightScrollView(this).apply {
+            maxHeight = dp(360)
+            addView(col, ViewGroup.LayoutParams(MATCH, WRAP))
+        }
+        val dlg = AlertDialog.Builder(this)
+            .setTitle(R.string.group_add_pick_folder_title)
+            .setView(scroll)
+            .setNegativeButton(R.string.common_cancel, null)
+            .create()
+        for (g in groups) {
+            val count = QuickGroups.countMemosInGroup(memos, g)
+            val row = btn(
+                getString(R.string.group_add_folder_row, g.name, count),
+                rippleBg(rounded(pal.surface2, 14f, pal.border, 1f), pal.ripple),
+                pal.text, 17f, 52
+            ).apply {
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                setPadding(dp(16), 0, dp(16), 0)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setOnClickListener {
+                    try {
+                        dlg.dismiss()
+                    } catch (_: Throwable) {
+                    }
+                    addSelectionToExistingGroup(g)
+                }
+            }
+            col.addView(row, lpMatch().also { it.bottomMargin = dp(8) })
+        }
+        dlg.setOnDismissListener { shownDialogs.remove(dlg) }
+        dlg.show()
+        shownDialogs.add(dlg)
+    }
+
+    /** v1.4.4: 선택 막대에서 고른 항목을 고른 기존 그룹에 넣는다 */
+    private fun addSelectionToExistingGroup(group: TagGroup) {
+        when (selectionMode) {
+            SELECT_TAGS -> addSelectedTagsToExistingGroup(group)
+            SELECT_MEMOS -> {
+                val ids = selectedMemoIds.toList()
+                if (ids.isEmpty()) return
+                commitMemosIntoGroup(ids, group.id) { added, g ->
+                    showSnackbar(getString(R.string.group_memos_added_msg, g.name, added), null, null)
+                }
+            }
+        }
+    }
+
+    /** v1.4.4: 고른 카테고리(태그)들을 기존 그룹에 합치고 tag_groups.enc 로 저장 */
+    private fun addSelectedTagsToExistingGroup(group: TagGroup) {
+        val tags = selectedTagMap.values.toList()
+        if (tags.isEmpty()) return
+        val updated = TagGroups.withAddedTags(group, tags)
+        val addedCount = updated.tags.count { t -> !TagGroups.containsTag(group, t) }
+        val next = QuickGroups.addTagsToGroup(tagGroups.toList(), group.id, tags)
+        hapticConfirm()
+        clearSelectionState()
+        refreshList()
+        commitTagGroups(next) {
+            if (!Session.unlocked) return@commitTagGroups
+            activeGroupId = updated.id
+            activeTag = null
+            refreshList()
+            val msg = if (addedCount > 0) getString(R.string.group_tags_added_msg, updated.name, addedCount)
+            else getString(R.string.group_tags_already_in)
+            showSnackbar(msg, null, null)
         }
     }
 
@@ -2823,19 +3285,21 @@ class MainActivity : FragmentActivity() {
     ): String =
         "$title\u0000$body\u0000$tagsText\u0000$pinned\u0000$isSecret\u0000${photoIds.joinToString(",")}\u0000$lockSalt\u0000$lockHash\u0000$lockIterations\u0000$lockHint\u0000$lockDigits"
 
-    private fun openNewMemo() {
+    private fun openNewMemo(prefillTags: List<String> = emptyList()) {
         clearSelectionState()
         dismissSnackbar()
         val now = System.currentTimeMillis()
+        // v1.4.4: 그룹 폴더 안에서 시작한 새 메모는 그룹 대표 태그가 미리 붙어 저장되자마자 그 폴더 안에 들어간다
+        val initialTags = TagGroups.normalizeTags(prefillTags).joinToString(", ")
         draft = Draft(
             id = UUID.randomUUID().toString(),
             createdAt = now,
             updatedAt = now,
             isNew = true,
-            title = "", body = "", tagsText = "", pinned = false, isSecret = false,
+            title = "", body = "", tagsText = initialTags, pinned = false, isSecret = false,
             photos = mutableListOf(),
             originalPhotoIds = emptySet(),
-            originalSignature = signature("", "", "", false, false, emptyList())
+            originalSignature = signature("", "", initialTags, false, false, emptyList())
         )
         showEditor()
     }

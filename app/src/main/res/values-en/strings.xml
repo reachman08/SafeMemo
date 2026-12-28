@@ -299,4 +299,20 @@
     <!-- v1.4.3: grouped memos hidden from 'All' · empty group hint -->
     <string name="group_empty_hint">No memos in this group.</string>
     <string name="list_root_all_grouped">Memos placed in a group are hidden from ‘All’.\nTap a 📁 group chip above to view them.</string>
+    <!-- v1.4.4: '+ Add' in a group folder · '➕ Add to group' in the selection bar -->
+    <string name="group_add_btn">+ Add</string>
+    <string name="group_add_pill_desc">Add memos to the ‘%1$s’ group</string>
+    <string name="group_add_sheet_title">Add to the ‘%1$s’ group</string>
+    <string name="group_add_existing_btn">📝 Add existing memos</string>
+    <string name="group_add_new_btn">✏️ Write a new memo in this group</string>
+    <string name="group_add_pick_title">Select memos for ‘%1$s’</string>
+    <string name="group_add_confirm_btn">Add (%1$d)</string>
+    <string name="group_add_no_candidates">There are no memos that can be added to this group.</string>
+    <string name="group_add_to_btn">➕ Add to group</string>
+    <string name="group_add_pick_folder_title">Which group?</string>
+    <string name="group_add_folder_row">📁 %1$s (%2$d)</string>
+    <string name="group_memos_added_msg">Added %2$d to ‘%1$s’</string>
+    <string name="group_tags_added_msg">Added %2$d categories to ‘%1$s’</string>
+    <string name="group_tags_already_in">Those categories are already in this group.</string>
+    <string name="quick_select_hint_one">From 1 item, use ➕ Add to group for an existing group. Bundling a new group needs 2+.</string>
 </resources>

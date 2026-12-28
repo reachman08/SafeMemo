@@ -299,4 +299,20 @@
     <!-- v1.4.3: グループに入れたメモは「全体」から隠す・空のグループ案内 -->
     <string name="group_empty_hint">このグループにメモがありません。</string>
     <string name="list_root_all_grouped">グループに入れたメモは「全体」に表示されません。\n上の📁グループチップを押して確認してください。</string>
+    <!-- v1.4.4: グループフォルダの「+ 追加」・選択バーの「➕ グループに追加」 -->
+    <string name="group_add_btn">+ 追加</string>
+    <string name="group_add_pill_desc">「%1$s」グループにメモを追加</string>
+    <string name="group_add_sheet_title">「%1$s」グループに追加</string>
+    <string name="group_add_existing_btn">📝 既存のメモを入れる</string>
+    <string name="group_add_new_btn">✏️ このグループに新規メモを書く</string>
+    <string name="group_add_pick_title">「%1$s」グループに入れるメモを選択</string>
+    <string name="group_add_confirm_btn">追加 (%1$d)</string>
+    <string name="group_add_no_candidates">このグループに入れられるメモがありません。</string>
+    <string name="group_add_to_btn">➕ グループに追加</string>
+    <string name="group_add_pick_folder_title">どのグループに入れますか？</string>
+    <string name="group_add_folder_row">📁 %1$s (%2$d)</string>
+    <string name="group_memos_added_msg">「%1$s」グループに%2$d件追加しました</string>
+    <string name="group_tags_added_msg">「%1$s」グループにカテゴリ%2$d件追加しました</string>
+    <string name="group_tags_already_in">そのカテゴリはすでにこのグループにあります。</string>
+    <string name="quick_select_hint_one">1件から➕グループに追加で既存グループに入れられます。新規グループは2件から。</string>
 </resources>

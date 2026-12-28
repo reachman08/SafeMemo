@@ -573,4 +573,168 @@ class QuickGroupTest {
         assertEquals(listOf("g-2", "g-1"), out2.map { it.id })
         assertEquals("바뀐 이름", out2[0].name)
     }
+
+    // ---------- v1.4.4: 기존 그룹에 추가 ----------
+
+    @Test
+    fun canAddToExistingGroup_needsOneSelectedAndOneGroup() {
+        assertFalse(QuickGroups.canAddToExistingGroup(0, 1))
+        assertFalse(QuickGroups.canAddToExistingGroup(1, 0))
+        assertFalse(QuickGroups.canAddToExistingGroup(0, 0))
+        // 기존 그룹에 추가는 1개부터 된다 (새 그룹 묶기 canBundle 은 계속 2개부터)
+        assertTrue(QuickGroups.canAddToExistingGroup(1, 1))
+        assertTrue(QuickGroups.canAddToExistingGroup(3, 2))
+        assertFalse(QuickGroups.canBundle(1))
+    }
+
+    @Test
+    fun candidatesForGroup_excludesMemosAlreadyInGroupAndSortsUngroupedFirst() {
+        val target = TagGroup("g-target", "대상", listOf("A목록"))
+        val other = TagGroup("g-other", "다른", listOf("B목록"))
+        val inTarget = memo("m-target", listOf("A목록"))
+        val inTargetCase = memo("m-target-case", listOf(" a목록 ")) // 대소문자·공백 무시하고 이미 이 그룹
+        val otherGroupMemo = memo("m-other", listOf("B목록"), updatedAt = 5_000L)
+        val ungroupedRecent = memo("m-u1", emptyList(), updatedAt = 4_000L)
+        val ungroupedOld = memo("m-u2", emptyList(), updatedAt = 1_000L)
+        val ungroupedPinned = memo("m-up", emptyList(), pinned = true, updatedAt = 10L)
+        val all = listOf(inTarget, inTargetCase, otherGroupMemo, ungroupedOld, ungroupedRecent, ungroupedPinned)
+
+        val out = QuickGroups.candidatesForGroup(all, target, listOf(target, other))
+        // 이미 그룹에 있는 메모는 빠지고, 그룹 없는 메모(고정 → 최근순)가 먼저, 다른 그룹 메모가 뒤에
+        assertEquals(listOf("m-up", "m-u1", "m-u2", "m-other"), out.map { it.id })
+    }
+
+    @Test
+    fun candidatesForGroup_includesLockedAndSecretMemos() {
+        val target = TagGroup("g-target", "대상", listOf("A목록"))
+        val secret = memo("s-1", listOf("숨은태그"), isSecret = true)
+        val locked = memo("l-1", listOf("숨은태그2"), lockHash = "aGFzaA")
+        val out = QuickGroups.candidatesForGroup(listOf(secret, locked), target, listOf(target))
+        assertEquals(listOf("s-1", "l-1"), out.map { it.id })
+    }
+
+    @Test
+    fun addMemosToGroup_attachesPrimaryTagWithoutRemovingExistingTags() {
+        val group = TagGroup("g-1", "업무", listOf("A목록", "B목록"))
+        val m1 = memo("m-1", listOf("C목록"))
+        val m2 = memo("m-2", emptyList())
+        val plan = QuickGroups.addMemosToGroup(listOf(m1, m2), group)
+        assertEquals("A목록", plan.tag)
+        assertEquals(listOf("C목록", "A목록"), plan.updatedMemos[0].tags)
+        assertEquals(listOf("A목록"), plan.updatedMemos[1].tags)
+        // 태그 외의 모든 필드는 그대로
+        assertEquals(m1.copy(tags = listOf("C목록", "A목록")), plan.updatedMemos[0])
+        assertEquals(m2.copy(tags = listOf("A목록")), plan.updatedMemos[1])
+    }
+
+    @Test
+    fun addMemosToGroup_dedupesSelectionAndExistingTagCaseInsensitively() {
+        val group = TagGroup("g-1", "업무", listOf("A목록"))
+        val already = memo("m-1", listOf("a목록"))
+        val m2 = memo("m-2", emptyList())
+        val plan = QuickGroups.addMemosToGroup(listOf(already, already, m2), group)
+        assertEquals(2, plan.updatedMemos.size)
+        // 이미 같은 태그(대소문자 무시)가 있으면 그대로
+        assertEquals(already, plan.updatedMemos[0])
+        assertEquals(listOf("A목록"), plan.updatedMemos[1].tags)
+    }
+
+    @Test
+    fun addMemosToGroup_preservesLockStateAndIsSecretForLockedMemos() {
+        val group = TagGroup("g-1", "업무", listOf("A목록", "B목록"))
+        val secret = memo("m-s", listOf("비밀태그"), isSecret = true, lockHash = "c2VjcmV0")
+        val locked = memo("m-l", listOf("기존"), lockHash = "aGFzaA")
+        val plain = memo("m-p", emptyList(), pinned = true, photos = listOf(PhotoRef("p1", "a.jpg", "설명")))
+        val plan = QuickGroups.addMemosToGroup(listOf(secret, locked, plain), group)
+        val uSecret = plan.updatedMemos[0]
+        val uLocked = plan.updatedMemos[1]
+        val uPlain = plan.updatedMemos[2]
+        assertEquals(listOf("비밀태그", "A목록"), uSecret.tags)
+        assertTrue(uSecret.isSecret)
+        assertTrue(uSecret.hasIndividualLock)
+        assertEquals("c2VjcmV0", uSecret.lockHash)
+        assertEquals(secret.lockSalt, uSecret.lockSalt)
+        assertEquals(secret.lockIterations, uSecret.lockIterations)
+        assertEquals(secret.lockHint, uSecret.lockHint)
+        assertEquals(secret.lockDigits, uSecret.lockDigits)
+        assertEquals(listOf("기존", "A목록"), uLocked.tags)
+        assertTrue(uLocked.hasIndividualLock)
+        assertTrue(uLocked.isLocked)
+        assertFalse(uLocked.isSecret)
+        assertEquals("aGFzaA", uLocked.lockHash)
+        assertTrue(uPlain.pinned)
+        assertEquals(listOf(PhotoRef("p1", "a.jpg", "설명")), uPlain.photos)
+        // 잠금 필드를 뺀 나머지는 원본과 같다
+        assertEquals(secret.copy(tags = listOf("비밀태그", "A목록")), uSecret)
+        assertEquals(locked.copy(tags = listOf("기존", "A목록")), uLocked)
+    }
+
+    @Test
+    fun addMemosToGroup_fallsBackToNormalizedGroupNameWhenGroupHasNoTags() {
+        val emptyTags = TagGroup("g-e", "  #임시 폴더 ", emptyList())
+        assertEquals("임시 폴더", TagGroups.primaryTag(emptyTags))
+        val plan = QuickGroups.addMemosToGroup(listOf(memo("m-1", emptyList())), emptyTags)
+        assertEquals("임시 폴더", plan.tag)
+        assertEquals(listOf("임시 폴더"), plan.updatedMemos[0].tags)
+        // 태그가 없던 그룹은 ensurePrimaryTag 로 대표 태그를 그룹 자신에도 넣어 준다
+        val fixed = TagGroups.ensurePrimaryTag(emptyTags)
+        assertEquals(listOf("임시 폴더"), fixed.tags)
+        assertEquals(listOf("m-1"), TagGroups.filter(plan.updatedMemos, null, fixed, "", false, listOf(fixed)).map { it.id })
+    }
+
+    @Test
+    fun addMemosToGroup_addedMemosLeaveRootAndAppearInsideTargetGroupImmediately() {
+        val target = TagGroup("g-target", "대상", listOf("A목록"))
+        val other = TagGroup("g-other", "다른", listOf("B목록"))
+        val stayRoot = memo("m-root", emptyList(), updatedAt = 1_000L)
+        val plain = memo("m-1", emptyList(), updatedAt = 2_000L)
+        val secret = memo("m-s", listOf("비밀태그"), isSecret = true)
+        val inOther = memo("m-o", listOf("B목록"))
+        val all = listOf(stayRoot, plain, secret, inOther)
+        val groups = listOf(target, other)
+
+        // 넣기 전 '전체': 그룹에 없는 세 메모만 보인다 (inOther 는 이미 다른 그룹에 들어 있어 '전체'에서 빠져 있다)
+        assertEquals(listOf("m-root", "m-1", "m-s"), TagGroups.filter(all, null, null, "", false, groups).map { it.id })
+
+        val plan = QuickGroups.addMemosToGroup(listOf(plain, secret, inOther), target)
+        val after = all.map { m -> plan.updatedMemos.firstOrNull { it.id == m.id } ?: m }
+
+        // 넣은 뒤 '전체': 넣은 메모는 사라지고(남은 건 m-root 뿐), 대상 그룹 안에 바로 보인다 (잠긴 메모도 포함)
+        assertEquals(listOf("m-root"), TagGroups.filter(after, null, null, "", false, groups).map { it.id })
+        assertEquals(
+            listOf("m-1", "m-s", "m-o"),
+            TagGroups.filter(after, null, target, "", false, groups).map { it.id }
+        )
+        // 다른 그룹에 있던 메모는 기존 태그를 지우지 않아 두 그룹에 동시에 들어 있다
+        assertEquals(listOf("m-o"), TagGroups.filter(after, null, other, "", false, groups).map { it.id })
+        assertEquals(listOf("B목록", "A목록"), after.first { it.id == "m-o" }.tags)
+        // 잠긴 메모는 잠금 상태 그대로, 검색으로는 제목으로만 찾힌다
+        assertTrue(after.first { it.id == "m-s" }.isSecret)
+        assertEquals(listOf("m-s"), TagGroups.filter(after, null, null, "m-s", false, groups).map { it.id })
+    }
+
+    @Test
+    fun addTagsToGroup_mergesIntoChosenGroupOnlyAndKeepsMultiGroupMembership() {
+        val g1 = TagGroup("g-1", "중요", listOf("A목록", "C목록"))
+        val g2 = TagGroup("g-2", "업무", listOf("A목록"))
+        val next = QuickGroups.addTagsToGroup(listOf(g1, g2), "g-1", listOf("B목록", " b목록 ", "#C목록", ""))
+        assertEquals(listOf("A목록", "C목록", "B목록"), next[0].tags)
+        // 다른 그룹은 그대로 (한 카테고리가 여러 그룹에 동시에 들어갈 수 있다)
+        assertEquals(g2, next[1])
+        // g-1 에 새로 들어간 B목록으로 다른 그룹(g-2)의 메모도 g-1 안에 보이게 된다
+        val memoB = memo("m-b", listOf("B목록"))
+        assertEquals(1, QuickGroups.countMemosInGroup(listOf(memoB), next[0]))
+        assertEquals(0, QuickGroups.countMemosInGroup(listOf(memoB), next[1]))
+        // 없는 그룹 ID 를 주면 아무것도 바뀌지 않는다
+        assertEquals(listOf(g1, g2), QuickGroups.addTagsToGroup(listOf(g1, g2), "g-none", listOf("X")))
+    }
+
+    @Test
+    fun countMemosInGroup_countsLockedAndSecretToo() {
+        val g = TagGroup("g-1", "업무", listOf("A목록"))
+        val a = memo("m-1", listOf("A목록"))
+        val secret = memo("m-s", listOf("A목록", "숨은"), isSecret = true)
+        val other = memo("m-2", listOf("B목록"))
+        assertEquals(2, QuickGroups.countMemosInGroup(listOf(a, secret, other), g))
+    }
 }
