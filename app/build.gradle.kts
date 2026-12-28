@@ -11,8 +11,8 @@ android {
         applicationId = "com.jihoon.safememo"
         minSdk = 33
         targetSdk = 35
-        versionCode = 14
-        versionName = "1.5.1"
+        versionCode = 15
+        versionName = "1.5.2"
     }
 
     buildTypes {

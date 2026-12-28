@@ -52,6 +52,7 @@ import com.jihoon.safememo.core.ArchiveData
 import com.jihoon.safememo.core.ArchiveMerger
 import com.jihoon.safememo.core.ArchivePhoto
 import com.jihoon.safememo.core.BackupCrypto
+import com.jihoon.safememo.core.DragReorder
 import com.jihoon.safememo.core.MemoDelete
 import com.jihoon.safememo.core.MemoDeletePlan
 import com.jihoon.safememo.core.MemoIcons
@@ -190,6 +191,8 @@ class MainActivity : FragmentActivity() {
     private var dragScroll: ScrollView? = null
     private var dragViews: MutableList<View> = ArrayList()
     private var dragIndex = -1
+    // v1.5.2: 드래그를 시작한 원래 카드 인덱스 (드래그 중에는 자식 순서를 바꾸지 않는다)
+    private var dragStartIndex = -1
     private var dragStartVisibleIds: List<String> = emptyList()
     private var dragFullOrder: List<String> = emptyList()
     private var dragTouchOffset = 0f
@@ -2108,17 +2111,23 @@ class MainActivity : FragmentActivity() {
                     false
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (cardPressView !== v || cardPressMemoId != memoId) return@OnTouchListener false
+                    // v1.5.2: 끌기가 시작되면 startCardDrag 가 길게 누르기 필드를 비우므로(cardPressView=null)
+                    // cardPressView 검사보다 먼저 '이 카드의 드래그'인지 확인한다.
+                    // 예전에는 다음 MOVE 가 첫 줄에서 return false → 손가락을 따라오지 않았다.
                     if (dragActive) {
-                        updateCardDrag(ev.rawY)
-                        return@OnTouchListener true
+                        if (dragCard === card) {
+                            updateCardDrag(ev.rawY)
+                            return@OnTouchListener true
+                        }
+                        return@OnTouchListener false
                     }
+                    if (cardPressView !== v || cardPressMemoId != memoId) return@OnTouchListener false
                     if (cardPressArmed) {
                         val dx = abs(ev.rawX - cardPressDownRawX)
                         val dy = abs(ev.rawY - cardPressDownRawY)
                         if (dy > cardTouchSlop && dy >= dx * 0.75f) {
                             startCardDrag(card, memoId, cardPressDownRawY)
-                            if (dragActive) updateCardDrag(ev.rawY)
+                            if (dragActive && dragCard === card) updateCardDrag(ev.rawY)
                         }
                         return@OnTouchListener true
                     }
@@ -2130,7 +2139,7 @@ class MainActivity : FragmentActivity() {
                 }
                 MotionEvent.ACTION_UP -> {
                     if (dragActive) {
-                        finishCardDrag(cancelled = false)
+                        if (dragCard === card) finishCardDrag(cancelled = false)
                         return@OnTouchListener true
                     }
                     if (cardPressView === v && cardPressArmed && cardPressMemoId == memoId) {
@@ -2147,7 +2156,7 @@ class MainActivity : FragmentActivity() {
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     if (dragActive) {
-                        finishCardDrag(cancelled = true)
+                        if (dragCard === card) finishCardDrag(cancelled = true)
                         return@OnTouchListener true
                     }
                     if (cardPressView === v) {
@@ -2175,19 +2184,20 @@ class MainActivity : FragmentActivity() {
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (dragActive) {
+                    // v1.5.2: 지금 끌고 있는 카드일 때만 반응한다 (다른 카드의 이벤트로 끌기가 시작·종료되지 않게)
+                    if (dragActive && dragCard === card) {
                         updateCardDrag(ev.rawY)
                         true
                     } else false
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (dragActive) {
+                    if (dragActive && dragCard === card) {
                         finishCardDrag(cancelled = false)
                         true
                     } else false
                 }
                 MotionEvent.ACTION_CANCEL -> {
-                    if (dragActive) {
+                    if (dragActive && dragCard === card) {
                         finishCardDrag(cancelled = true)
                         true
                     } else false
@@ -2204,84 +2214,108 @@ class MainActivity : FragmentActivity() {
         (v.layoutParams as? ViewGroup.MarginLayoutParams)?.bottomMargin ?: 0
 
     private fun startCardDrag(card: View, memoId: String, downRawY: Float) {
-        val host = listCardsHost ?: return
-        val scroll = listScroll ?: return
-        val views = ArrayList<View>()
-        val ids = ArrayList<String>()
-        for (i in 0 until host.childCount) {
-            val c = host.getChildAt(i)
-            val id = c.tag as? String
-            if (!id.isNullOrEmpty()) {
-                views.add(c)
-                ids.add(id)
+        try {
+            if (dragActive) return
+            val host = listCardsHost ?: return
+            val scroll = listScroll ?: return
+            val views = ArrayList<View>()
+            val ids = ArrayList<String>()
+            val tags = ArrayList<String?>()
+            for (i in 0 until host.childCount) {
+                val c = host.getChildAt(i)
+                val id = c.tag as? String
+                tags.add(id)
+                if (DragReorder.isCardTag(id)) {
+                    views.add(c)
+                    ids.add(id!!)
+                }
             }
+            val idx = views.indexOf(card)
+            // v1.5.2: host 자식 위치가 아니라 '카드 인덱스' — 앞의 헤더·추가 알약 같은 비카드 자식은 세지 않는다
+            if (idx < 0 || idx != DragReorder.cardIndexOf(tags, memoId)) return
+            cancelPendingCardPress()
+            // 길게 누르다 끌기로 넘어가면 멀티 선택은 취소하고 순서 이동만 한다
+            if (selectionMode != null) {
+                clearSelectionState()
+                updateSelectionBar()
+            }
+            dragActive = true
+            dragCard = card
+            dragHost = host
+            dragScroll = scroll
+            dragViews = views
+            dragIndex = idx
+            dragStartIndex = idx
+            dragStartVisibleIds = ids.toList()
+            dragFullOrder = MemoOrder.canonicalFullOrder(memos, memoOrder)
+            val loc = IntArray(2)
+            host.getLocationOnScreen(loc)
+            dragTouchOffset = downRawY - (loc[1] + card.top)
+            dragLastRawY = downRawY
+            card.animate().cancel()
+            card.scaleX = 1.02f
+            card.scaleY = 1.02f
+            card.alpha = 0.97f
+            card.elevation = dp(10).toFloat()
+            card.translationZ = 0f
+            card.translationY = 0f
+            card.parent?.requestDisallowInterceptTouchEvent(true)
+            startDragAutoScroll()
+        } catch (_: Throwable) {
+            // v1.5.2: 끌기를 시작하다 예상 못 한 오류가 나도 앱을 죽이지 않고 조용히 되돌린다
+            cancelCardDrag()
         }
-        val idx = views.indexOf(card)
-        if (idx < 0) return
-        cancelPendingCardPress()
-        // 길게 누르다 끌기로 넘어가면 멀티 선택은 취소하고 순서 이동만 한다
-        if (selectionMode != null) {
-            clearSelectionState()
-            updateSelectionBar()
-        }
-        dragActive = true
-        dragCard = card
-        dragHost = host
-        dragScroll = scroll
-        dragViews = views
-        dragIndex = idx
-        dragStartVisibleIds = ids.toList()
-        dragFullOrder = MemoOrder.canonicalFullOrder(memos, memoOrder)
-        val loc = IntArray(2)
-        host.getLocationOnScreen(loc)
-        dragTouchOffset = downRawY - (loc[1] + card.top)
-        dragLastRawY = downRawY
-        card.animate().cancel()
-        card.scaleX = 1.02f
-        card.scaleY = 1.02f
-        card.alpha = 0.97f
-        card.elevation = dp(10).toFloat()
-        card.translationZ = 0f
-        card.translationY = 0f
-        card.parent?.requestDisallowInterceptTouchEvent(true)
-        startDragAutoScroll()
     }
 
+    /**
+     * v1.5.2: 드래그 중에는 자식 뷰를 **절대 떼었다 붙이지 않는다**(터치 타깃 유지 → ACTION_CANCEL 재귀 없음).
+     * 끌고 있는 카드만 손가락을 따라 translationY 로 움직이고, 목표 슬롯([dragIndex])만 순수 함수로 계산한다.
+     */
     private fun updateCardDrag(rawY: Float) {
         if (!dragActive) return
-        dragLastRawY = rawY
-        val card = dragCard ?: return
-        val host = dragHost ?: return
-        // 방금 자리를 바꿔서 레이아웃 전이면, 레이아웃이 끝난 다음(auto-scroll tick·다음 MOVE)에 다시 계산
-        if (host.isLayoutRequested || card.isLayoutRequested) return
-        val loc = IntArray(2)
-        host.getLocationOnScreen(loc)
-        val desiredTop = rawY - dragTouchOffset - loc[1]
-        card.translationY = desiredTop - card.top
-        val myCenter = card.top + card.translationY + card.height / 2f
-        val i = dragIndex
-        val next = dragViews.getOrNull(i + 1)
-        if (next != null && myCenter > next.top + next.height / 2f) {
-            val delta = next.height + bottomMarginOf(next) + topMarginOf(card)
-            card.translationY -= delta
-            host.removeView(card)
-            host.addView(card, host.indexOfChild(next) + 1)
-            dragViews[i] = next
-            dragViews[i + 1] = card
-            dragIndex = i + 1
-            host.requestLayout()
-            return
+        try {
+            dragLastRawY = rawY
+            val card = dragCard ?: return
+            val host = dragHost ?: return
+            if (dragViews.isEmpty()) return
+            // 레이아웃·스크롤이 아직 반영되기 전이면 다음(auto-scroll tick·다음 MOVE)에 다시 계산
+            if (host.isLayoutRequested || card.isLayoutRequested) return
+            val loc = IntArray(2)
+            host.getLocationOnScreen(loc)
+            val desiredTop = rawY - dragTouchOffset - loc[1]
+            card.translationY = desiredTop - card.top
+            val myCenter = card.top + card.translationY + card.height / 2f
+            val tops = ArrayList<Int>(dragViews.size)
+            val heights = ArrayList<Int>(dragViews.size)
+            for (v in dragViews) {
+                tops.add(v.top)
+                heights.add(v.height)
+            }
+            val target = DragReorder.targetIndex(myCenter, DragReorder.slotCenters(tops, heights), dragIndex)
+            if (target >= 0 && target != dragIndex) {
+                dragIndex = target
+                applyDragShifts()
+            }
+        } catch (_: Throwable) {
+            // v1.5.2: 예상 못 한 오류가 나도 앱을 죽이지 않고 끌기만 조용히 취소한다
+            cancelCardDrag()
         }
-        val prev = dragViews.getOrNull(i - 1)
-        if (prev != null && myCenter < prev.top + prev.height / 2f) {
-            val delta = prev.height + bottomMarginOf(prev) + topMarginOf(card)
-            card.translationY += delta
-            host.removeView(card)
-            host.addView(card, host.indexOfChild(prev))
-            dragViews[i] = prev
-            dragViews[i - 1] = card
-            dragIndex = i - 1
-            host.requestLayout()
+    }
+
+    /** v1.5.2: 끼어든 형제 카드들만 translationY 로 한 슬롯씩 비켜준다 (자식 순서·attach 상태는 그대로) */
+    private fun applyDragShifts() {
+        try {
+            val card = dragCard ?: return
+            val pitch = (card.height + bottomMarginOf(card) + topMarginOf(card)).toFloat()
+            val from = dragStartIndex
+            val to = dragIndex
+            for (j in dragViews.indices) {
+                val v = dragViews[j]
+                if (v === card) continue
+                v.translationY = DragReorder.shiftSlots(j, from, to) * pitch
+            }
+        } catch (_: Throwable) {
+            cancelCardDrag()
         }
     }
 
@@ -2293,26 +2327,31 @@ class MainActivity : FragmentActivity() {
                     dragAutoScroll = null
                     return
                 }
-                val scroll = dragScroll
-                val y = dragLastRawY
-                if (scroll != null) {
-                    val loc = IntArray(2)
-                    scroll.getLocationOnScreen(loc)
-                    val top = loc[1].toFloat()
-                    val bottom = top + scroll.height
-                    val edge = dp(78).toFloat()
-                    var dy = 0
-                    if (y < top + edge) {
-                        val f = ((top + edge - y) / edge).coerceIn(0f, 1.5f)
-                        dy = -(dp(2) + (f * dp(12)).toInt())
-                    } else if (y > bottom - edge) {
-                        val f = ((y - (bottom - edge)) / edge).coerceIn(0f, 1.5f)
-                        dy = dp(2) + (f * dp(12)).toInt()
+                try {
+                    val scroll = dragScroll
+                    val y = dragLastRawY
+                    if (scroll != null) {
+                        val loc = IntArray(2)
+                        scroll.getLocationOnScreen(loc)
+                        val top = loc[1].toFloat()
+                        val bottom = top + scroll.height
+                        val edge = dp(78).toFloat()
+                        var dy = 0
+                        if (y < top + edge) {
+                            val f = ((top + edge - y) / edge).coerceIn(0f, 1.5f)
+                            dy = -(dp(2) + (f * dp(12)).toInt())
+                        } else if (y > bottom - edge) {
+                            val f = ((y - (bottom - edge)) / edge).coerceIn(0f, 1.5f)
+                            dy = dp(2) + (f * dp(12)).toInt()
+                        }
+                        if (dy != 0) scroll.scrollBy(0, dy)
                     }
-                    if (dy != 0) scroll.scrollBy(0, dy)
+                    updateCardDrag(y)
+                } catch (_: Throwable) {
+                    cancelCardDrag()
+                    return
                 }
-                updateCardDrag(y)
-                main.postDelayed(this, 16)
+                if (dragActive) main.postDelayed(this, 16)
             }
         }
         dragAutoScroll = r
@@ -2324,58 +2363,101 @@ class MainActivity : FragmentActivity() {
         dragAutoScroll = null
     }
 
+    /**
+     * v1.5.2: 드래그 종료 — 드래그 중에는 자식 순서를 건드리지 않았으므로,
+     * 시작 인덱스([dragStartIndex]) → 목표 슬롯([dragIndex]) 로 최종 순서를 여기서 한 번만 계산하고
+     * `refreshList()` 로 화면을 다시 그려 반영한다. 어떤 경로로 불려도 예외를 밖으로 던지지 않는다.
+     */
     private fun finishCardDrag(cancelled: Boolean) {
+        val wasActive = dragActive
         val card = dragCard
         val host = dragHost
         val scroll = dragScroll
+        val views = dragViews
         val startIds = dragStartVisibleIds
         val fullOrder = dragFullOrder
-        val newIds = dragViews.mapNotNull { it.tag as? String }.filter { it.isNotEmpty() }
-        stopDragAutoScroll()
-        if (card != null) {
-            card.animate().cancel()
-            card.scaleX = 1f
-            card.scaleY = 1f
-            card.alpha = 1f
-            card.elevation = 0f
-            card.translationZ = 0f
-            card.translationY = 0f
+        val from = dragStartIndex
+        val to = dragIndex
+        try {
+            stopDragAutoScroll()
+            for (v in views) {
+                try {
+                    v.animate().cancel()
+                    v.translationY = 0f
+                } catch (_: Throwable) {
+                }
+            }
+            if (card != null) {
+                card.animate().cancel()
+                card.scaleX = 1f
+                card.scaleY = 1f
+                card.alpha = 1f
+                card.elevation = 0f
+                card.translationZ = 0f
+                card.translationY = 0f
+            }
+            card?.parent?.requestDisallowInterceptTouchEvent(false)
+            host?.requestDisallowInterceptTouchEvent(false)
+        } catch (_: Throwable) {
         }
-        card?.parent?.requestDisallowInterceptTouchEvent(false)
-        host?.requestDisallowInterceptTouchEvent(false)
         dragActive = false
         dragCard = null
         dragHost = null
         dragScroll = null
         dragViews = ArrayList()
         dragIndex = -1
+        dragStartIndex = -1
         dragStartVisibleIds = emptyList()
         dragFullOrder = emptyList()
         clearCardPressAll()
-        if (!cancelled && newIds.isNotEmpty() && newIds != startIds) {
-            val nextFull = MemoOrder.reorderVisible(fullOrder, startIds, newIds)
-            if (nextFull != fullOrder) {
-                memoOrder = nextFull
-                persistMemoOrderAsync(nextFull)
-                hapticConfirm()
+        if (!wasActive) return
+        if (!cancelled && views.isNotEmpty() && from in views.indices && to in views.indices && from != to) {
+            try {
+                val nextFull = DragReorder.applyVisibleMove(fullOrder, startIds, from, to)
+                if (nextFull != fullOrder && nextFull.isNotEmpty()) {
+                    memoOrder = nextFull
+                    persistMemoOrderAsync(nextFull)
+                    hapticConfirm()
+                }
+            } catch (_: Throwable) {
             }
         }
-        if (currentScreen == SCREEN_LIST && Session.unlocked) {
-            val keepScroll = scroll?.scrollY ?: 0
-            refreshList()
-            scroll?.post { scroll.scrollTo(0, keepScroll) }
+        try {
+            if (currentScreen == SCREEN_LIST && Session.unlocked) {
+                val keepScroll = scroll?.scrollY ?: 0
+                refreshList()
+                scroll?.post { try { scroll.scrollTo(0, keepScroll) } catch (_: Throwable) {} }
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    /** v1.5.2: 드래그 도중 예상 못 한 오류가 나면 앱을 죽이지 않고 조용히 원래대로 되돌린다 */
+    private fun cancelCardDrag() {
+        try {
+            finishCardDrag(cancelled = true)
+        } catch (_: Throwable) {
+            abortCardGestureSilently()
         }
     }
 
     /** 화면을 새로 만들거나 잠글 때 남아 있는 끌기/길게 누르기 상태를 흔적 없이 정리 */
     private fun abortCardGestureSilently() {
         stopDragAutoScroll()
+        for (v in dragViews) {
+            try {
+                v.animate().cancel()
+                v.translationY = 0f
+            } catch (_: Throwable) {
+            }
+        }
         dragActive = false
         dragCard = null
         dragHost = null
         dragScroll = null
         dragViews = ArrayList()
         dragIndex = -1
+        dragStartIndex = -1
         dragStartVisibleIds = emptyList()
         dragFullOrder = emptyList()
         clearCardPressAll()
