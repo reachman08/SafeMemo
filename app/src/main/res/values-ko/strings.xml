@@ -124,7 +124,7 @@
     <string name="settings_about_privacy">광고·분석·추적이 없습니다. 메모, 태그, 사진, PIN은 기기 밖으로 전송되지 않습니다. 인터넷 권한은 이 화면에서 직접 누르는 \'GitHub 업데이트 확인\'과 APK 내려받기에만 사용합니다.</string>
     <string name="settings_about_encryption">메모·사진: AES-256-GCM (Android Keystore 키) · PIN: PBKDF2-HMAC-SHA256 해시 · 백업: AES-256-GCM (백업 비밀번호)</string>
     <string name="settings_about_version">비밀메모 v%1$s (빌드 %2$d)</string>
-    <string name="settings_about_secure">이 앱은 화면 캡처와 최근 앱 미리보기를 차단합니다(FLAG_SECURE).</string>
+    <string name="settings_about_secure">화면 캡처는 설정 → 보안 → 스크린샷 허용으로 조절합니다(기본 켜짐 — 일반 목록·메모·설정 화면 허용). PIN 키패드·비밀 메모 화면은 항상 보호됩니다(FLAG_SECURE).</string>
     <string name="backup_export_dialog_title">백업 비밀번호 정하기</string>
     <string name="backup_export_dialog_message">Google 드라이브·BeeFiles 또는 새 휴대폰에서 복원할 때 사용할 비밀번호입니다. 8자 이상 입력하세요.</string>
     <string name="backup_password_hint">백업 비밀번호</string>
@@ -283,8 +283,16 @@
     <string name="quick_default_group_name_fmt">묶음 %d</string>
     <string name="quick_selected_desc">선택됨</string>
     <!-- v1.4.1: 제목 입력창 제거 — 합친 뒤에만 그룹 제목 입력 -->
-    <string name="quick_select_hint">묶을 항목 2개 이상을 눌러 선택하세요</string>
+    <string name="quick_select_hint">메모 카드를 2개 이상 눌러 선택하세요 (길게 눌러도 됨)</string>
     <string name="quick_post_group_title">합친 그룹의 제목</string>
     <string name="quick_skip_btn">건너뛰기</string>
     <string name="quick_no_items">묶을 항목이 없습니다</string>
+    <!-- v1.4.2: 스크린샷 허용 · 그룹 묶기 안내/버그 수정 -->
+    <string name="quick_select_hint_tags">위의 #카테고리 칩을 2개 이상 눌러 선택하세요</string>
+    <string name="quick_need_two_items">2개 이상 선택하세요.</string>
+    <string name="settings_allow_screenshots">스크린샷 허용</string>
+    <string name="settings_allow_screenshots_desc">일반 목록·메모 화면 허용 (암호창·비밀메모는 보호)</string>
+    <string name="settings_allow_screenshots_on_toast">스크린샷을 허용했습니다. PIN 키패드·비밀 메모 화면은 계속 보호됩니다.</string>
+    <string name="settings_allow_screenshots_off_toast">모든 화면에서 스크린샷을 차단했습니다.</string>
+    <string name="settings_version_badge">버전 v%1$s (빌드 %2$d)</string>
 </resources>

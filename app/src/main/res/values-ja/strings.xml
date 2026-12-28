@@ -124,7 +124,7 @@
     <string name="settings_about_privacy">広告・分析・追跡はありません。メモ・タグ・写真・PINは端末の外に送信されません。インターネット権限は、この画面で手動で押す「GitHubでアップデートを確認」とAPKのダウンロードにのみ使用します。</string>
     <string name="settings_about_encryption">メモ・写真：AES-256-GCM（Android Keystore鍵）・PIN：PBKDF2-HMAC-SHA256ハッシュ・バックアップ：AES-256-GCM（バックアップパスワード）</string>
     <string name="settings_about_version">秘密メモ v%1$s（ビルド %2$d）</string>
-    <string name="settings_about_secure">このアプリはスクリーンショットと最近使ったアプリのプレビューをブロックします（FLAG_SECURE）。</string>
+    <string name="settings_about_secure">スクリーンショットは「設定 → セキュリティ → スクリーンショットを許可」で切り替えます（既定でオン — 通常の一覧・メモ・設定画面で許可）。PINキーパッド・秘密メモ画面は常に保護されます（FLAG_SECURE）。</string>
     <string name="backup_export_dialog_title">バックアップパスワードを設定</string>
     <string name="backup_export_dialog_message">Googleドライブ・BeeFilesや新しいスマホで復元するときに使うパスワードです。8文字以上で入力してください。</string>
     <string name="backup_password_hint">バックアップパスワード</string>
@@ -283,8 +283,16 @@
     <string name="quick_default_group_name_fmt">グループ%d</string>
     <string name="quick_selected_desc">選択中</string>
     <!-- v1.4.1: タイトル入力欄を廃止 — まとめた後だけグループ名を入力 -->
-    <string name="quick_select_hint">まとめる項目を2つ以上タップして選んでください</string>
+    <string name="quick_select_hint">メモカードを2つ以上タップして選んでください（長押しも可）</string>
     <string name="quick_post_group_title">まとめたグループのタイトル</string>
     <string name="quick_skip_btn">スキップ</string>
     <string name="quick_no_items">まとめる項目がありません</string>
+    <!-- v1.4.2: スクリーンショット許可・グループまとめの案内/修正 -->
+    <string name="quick_select_hint_tags">上の#カテゴリチップを2つ以上タップして選んでください</string>
+    <string name="quick_need_two_items">2つ以上選んでください。</string>
+    <string name="settings_allow_screenshots">スクリーンショットを許可</string>
+    <string name="settings_allow_screenshots_desc">通常の一覧・メモ画面で許可（暗号画面・秘密メモは保護）</string>
+    <string name="settings_allow_screenshots_on_toast">スクリーンショットを許可しました。PINキーパッド・秘密メモ画面は引き続き保護されます。</string>
+    <string name="settings_allow_screenshots_off_toast">すべての画面でスクリーンショットをブロックしました。</string>
+    <string name="settings_version_badge">バージョン v%1$s（ビルド %2$d）</string>
 </resources>

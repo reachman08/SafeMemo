@@ -188,6 +188,19 @@ object QuickGroups {
         return memo.copy(tags = memo.tags + n)
     }
 
+    /**
+     * v1.4.2: 묶은 직후 그 그룹 필터를 켜면 목록에 보이는 메모가 있는가.
+     * 잠긴 메모(비밀 메모·개별 비밀번호)는 빠른 확인(10분) 중이 아니면 그룹 필터에서 빠진다(태그 비노출 규칙).
+     * → 잠긴 메모만 묶었을 때 그룹 필터를 켜면 방금 묶은 메모가 전부 사라져 보이므로,
+     *   그럴 때는 필터를 켜지 않고 '전체' 목록에 그대로 두어 묶인 결과가 바로 보이게 한다.
+     */
+    fun shouldActivateGroupFilter(selected: List<MemoRecord>, quickUnlocked: Boolean): Boolean =
+        selected.any { quickUnlocked || !it.isLocked }
+
+    /** v1.4.2: 새로 만든 그룹을 맨 앞에 둔다 — 필터 바에서 새 📁 그룹 칩이 바로 보이도록 */
+    fun prependGroup(existing: List<TagGroup>, group: TagGroup): List<TagGroup> =
+        listOf(group) + existing.filterNot { it.id == group.id }
+
     /** 이름을 max 자 이하로 자른다 (서로게이트 쌍을 반으로 가르지 않고, 끝 공백 제거) */
     private fun truncateName(raw: String, max: Int = MAX_NAME_LENGTH): String {
         val s = raw.trim()

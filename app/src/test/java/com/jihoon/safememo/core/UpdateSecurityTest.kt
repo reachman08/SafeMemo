@@ -82,4 +82,19 @@ class UpdateSecurityTest {
         assertFalse(UpdateSecurity.isAllowedFinalUrl("https://evil.com/a.apk"))
         assertFalse(UpdateSecurity.isAllowedFinalUrl(null))
     }
+
+    // ---------- v1.4.2: 인앱 업데이트 버전 비교 ----------
+
+    @Test
+    fun isNewerVersion_latestCodeMustBeStrictlyGreater() {
+        // v1.4.1(versionCode 6) → v1.4.2(versionCode 7) 업데이트가 새 버전으로 인식된다
+        assertTrue(UpdateSecurity.isNewerVersion(6, 7))
+        assertTrue(UpdateSecurity.isNewerVersion(5, 7))
+        assertTrue(UpdateSecurity.isNewerVersion(0, 1))
+        // 같은 버전·더 오래된 버전은 새 업데이트가 아니다
+        assertFalse(UpdateSecurity.isNewerVersion(7, 7))
+        assertFalse(UpdateSecurity.isNewerVersion(7, 6))
+        assertFalse(UpdateSecurity.isNewerVersion(1, 0))
+        assertFalse(UpdateSecurity.isNewerVersion(0, 0))
+    }
 }

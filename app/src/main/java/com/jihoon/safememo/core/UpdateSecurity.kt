@@ -19,6 +19,13 @@ object UpdateSecurity {
     private val ALLOWED_APK_HOSTS = setOf("github.com", "raw.githubusercontent.com")
     private val ALLOWED_REDIRECT_HOSTS = setOf("github.com", "raw.githubusercontent.com", "objects.githubusercontent.com")
 
+    /**
+     * 인앱 업데이트 비교: 설치된 versionCode 보다 latestVersionCode 가 클 때만 새 버전 (예: 7 > 6 → true, 6 > 6 → false).
+     * v1.4.2: 비교 규칙을 순수 함수로 분리해 단위 테스트로 고정한다.
+     */
+    fun isNewerVersion(installedVersionCode: Int, latestVersionCode: Int): Boolean =
+        latestVersionCode > installedVersionCode
+
     fun isAllowedManifestUrl(url: String?): Boolean {
         if (url != MANIFEST_URL) return false
         val uri = parse(url) ?: return false

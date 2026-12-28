@@ -500,4 +500,57 @@ class QuickGroupTest {
     fun defaultPickMode_nothingToPick() {
         assertEquals(QuickPickMode.NONE, QuickGroups.defaultPickMode(0, 0))
     }
+
+    // ---------- v1.4.2: 묶은 뒤 결과가 바로 보이게 하는 수정 ----------
+
+    @Test
+    fun shouldActivateGroupFilter_normalMemosShowInNewGroup() {
+        val m1 = memo("n-1")
+        val m2 = memo("n-2")
+        assertTrue(QuickGroups.shouldActivateGroupFilter(listOf(m1, m2), quickUnlocked = false))
+        // 실제로 새 그룹 필터를 켰을 때 두 메모가 모두 보인다
+        val plan = QuickGroups.planForMemos(listOf(m1, m2), listOf(m1, m2), emptyList(), false, fmtKo, "g-n")!!
+        val shown = TagGroups.filter(plan.updatedMemos, null, plan.group, "", false)
+        assertEquals(listOf("n-1", "n-2"), shown.map { it.id })
+    }
+
+    @Test
+    fun shouldActivateGroupFilter_onlyLockedMemosStayOnAllList() {
+        // 잠긴 메모만 묶으면 그룹 필터가 잠긴 메모를 숨겨 방금 묶은 메모가 사라져 보인다 → 필터를 켜지 않는다
+        val secret = memo("s-1", isSecret = true)
+        val locked = memo("l-1", lockHash = "aGFzaA")
+        assertFalse(QuickGroups.shouldActivateGroupFilter(listOf(secret, locked), quickUnlocked = false))
+        // 묶은 결과는 그룹과 태그가 정상적으로 만들어지고, 잠금 필드는 그대로 보존된다
+        val plan = QuickGroups.planForMemos(listOf(secret, locked), listOf(secret, locked), emptyList(), false, fmtKo, "g-l")!!
+        assertEquals("묶음 1", plan.appliedTag)
+        assertEquals("묶음 1", plan.group.name)
+        assertEquals(listOf("묶음 1"), plan.group.tags)
+        assertEquals(2, plan.updatedMemos.size)
+        assertTrue(plan.updatedMemos.all { it.isLocked })
+        assertTrue(plan.updatedMemos.all { it.tags.contains("묶음 1") })
+        // 빠른 확인(10분) 중에는 그룹 필터에도 보인다
+        assertTrue(TagGroups.filter(plan.updatedMemos, null, plan.group, "", true).size == 2)
+        assertTrue(QuickGroups.shouldActivateGroupFilter(listOf(secret, locked), quickUnlocked = true))
+    }
+
+    @Test
+    fun shouldActivateGroupFilter_mixedSelectionActivates() {
+        val normal = memo("n-1")
+        val locked = memo("l-1", isSecret = true)
+        assertTrue(QuickGroups.shouldActivateGroupFilter(listOf(normal, locked), quickUnlocked = false))
+    }
+
+    @Test
+    fun prependGroup_newGroupComesFirstAndKeepsOtherOrder() {
+        val g1 = TagGroup("g-1", "기존 1", listOf("A"))
+        val g2 = TagGroup("g-2", "기존 2", listOf("B"))
+        val newGroup = TagGroup("g-new", "새 그룹", listOf("C"))
+        val out = QuickGroups.prependGroup(listOf(g1, g2), newGroup)
+        assertEquals(listOf("g-new", "g-1", "g-2"), out.map { it.id })
+        // 같은 ID 가 이미 있으면 중복되지 않고 맨 앞으로 온다
+        val replaced = TagGroup("g-2", "바뀐 이름", listOf("B", "C"))
+        val out2 = QuickGroups.prependGroup(listOf(g1, g2), replaced)
+        assertEquals(listOf("g-2", "g-1"), out2.map { it.id })
+        assertEquals("바뀐 이름", out2[0].name)
+    }
 }

@@ -55,6 +55,7 @@ import com.jihoon.safememo.core.PinHasher
 import com.jihoon.safememo.core.PinKeypad
 import com.jihoon.safememo.core.QuickGroups
 import com.jihoon.safememo.core.QuickPickMode
+import com.jihoon.safememo.core.ScreenshotPolicy
 import com.jihoon.safememo.core.TagGroup
 import com.jihoon.safememo.core.TagGroups
 import com.jihoon.safememo.core.UpdateSecurity
@@ -85,14 +86,14 @@ class MainActivity : FragmentActivity() {
         private const val REQ_EXPORT_BACKUP = 1002
         private const val REQ_IMPORT_BACKUP = 1003
 
-        private const val SCREEN_LOCK = "lock"
-        private const val SCREEN_SETUP = "setup"
-        private const val SCREEN_LIST = "list"
-        private const val SCREEN_EDITOR = "editor"
-        private const val SCREEN_VIEWER = "viewer"
-        private const val SCREEN_SETTINGS = "settings"
-        private const val SCREEN_CHANGE_PIN = "changepin"
-        private const val SCREEN_TAG_GROUPS = "taggroups"
+        private const val SCREEN_LOCK = ScreenshotPolicy.SCREEN_LOCK
+        private const val SCREEN_SETUP = ScreenshotPolicy.SCREEN_SETUP
+        private const val SCREEN_LIST = ScreenshotPolicy.SCREEN_LIST
+        private const val SCREEN_EDITOR = ScreenshotPolicy.SCREEN_EDITOR
+        private const val SCREEN_VIEWER = ScreenshotPolicy.SCREEN_VIEWER
+        private const val SCREEN_SETTINGS = ScreenshotPolicy.SCREEN_SETTINGS
+        private const val SCREEN_CHANGE_PIN = ScreenshotPolicy.SCREEN_CHANGE_PIN
+        private const val SCREEN_TAG_GROUPS = ScreenshotPolicy.SCREEN_TAG_GROUPS
 
         // v1.4.0 길게 눌러 여러 개 선택하는 모드
         private const val SELECT_TAGS = "tags"
@@ -260,8 +261,9 @@ class MainActivity : FragmentActivity() {
         setTheme(if (prefs.darkTheme) R.style.Theme_SafeMemo_Dark else R.style.Theme_SafeMemo_Light)
         super.onCreate(savedInstanceState)
 
-        // 화면 캡처·최근 앱 미리보기 차단
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        // v1.4.2: 화면 캡처 정책 — 기본값(allowScreenshots=true)에서는 일반 목록·메모·설정 화면은 스크린샷을
+        // 허용하고, PIN 키패드·잠긴/비밀 메모 화면만 FLAG_SECURE 로 보호한다. (설정에서 끄면 전체 차단)
+        applyCapturePolicy()
         window.setDecorFitsSystemWindows(false)
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
@@ -304,6 +306,8 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // v1.4.2: 화면에 돌아올 때마다 현재 화면 기준으로 스크린샷 허용/차단을 바로 반영
+        applyCapturePolicy()
         // 앱 전체 잠금이 꺼져 있어도, 잠긴 메모를 열려다 앱을 떠난 경우 목록으로 돌려보낸다
         if (Session.pendingScreen == SCREEN_LIST && Session.unlocked && currentScreen != SCREEN_LIST) {
             Session.pendingScreen = null
@@ -368,6 +372,7 @@ class MainActivity : FragmentActivity() {
             activeLongDialog?.dismissSilently()
             activeLongDialog = null
             if (cancel != null) cancel() else showList()
+            applyCapturePolicy()
             return
         }
         when (currentScreen) {
@@ -612,6 +617,7 @@ class MainActivity : FragmentActivity() {
         activePinController = null
         modalPinActive = false
         modalPinCancel = null
+        applyCapturePolicy()
     }
 
     private fun presentPinScreen(controller: PinKeypadController, modalCancel: (() -> Unit)? = null) {
@@ -621,6 +627,42 @@ class MainActivity : FragmentActivity() {
         modalPinCancel = modalCancel
         screenHost.removeAllViews()
         screenHost.addView(controller.view, FrameLayout.LayoutParams(MATCH, MATCH))
+        applyCapturePolicy()
+    }
+
+    /**
+     * v1.4.2: 지금 화면에 맞게 FLAG_SECURE 를 켜거나 끈다 (앱 재시작 없이 즉시 적용).
+     * - allowScreenshots=true(기본): 일반 목록 · 잠기지 않은 메모 편집/사진 · 설정 · 그룹 관리 → 허용
+     * - PIN 키패드 화면 · 잠긴/비밀 메모 편집/사진 → 항상 차단
+     * - allowScreenshots=false: 모든 화면 차단
+     */
+    private fun applyCapturePolicy() {
+        if (!::prefs.isInitialized) return
+        val w = window ?: return
+        val lockedMemoOpen = draft?.let { isDraftLocked(it) } ?: false
+        val block = ScreenshotPolicy.shouldBlockCapture(
+            allowScreenshots = prefs.allowScreenshots,
+            screen = currentScreen,
+            lockedMemoOpen = lockedMemoOpen,
+            pinKeypadActive = modalPinActive
+        )
+        val secureNow = (w.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
+        if (block && !secureNow) {
+            w.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else if (!block && secureNow) {
+            w.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    /**
+     * v1.4.2: 비밀번호를 입력하는 대화상자(긴 암호·개별 비밀번호·백업 비밀번호)는 별도 창(window)이라
+     * 활동 창의 FLAG_SECURE 가 닿지 않는다 → 항상 따로 FLAG_SECURE 를 걸어 보호한다.
+     */
+    private fun protectPasswordDialog(dlg: AlertDialog) {
+        try {
+            dlg.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } catch (_: Throwable) {
+        }
     }
 
     private fun keypad(opts: PinKeypadOptions): PinKeypadController = buildPinKeypadScreen(this, pal, opts)
@@ -673,6 +715,7 @@ class MainActivity : FragmentActivity() {
             if (activeLongDialog === handle) activeLongDialog = null
         }
         dlg.show()
+        protectPasswordDialog(dlg)
         track(dlg)
         activeLongDialog = handle
         return handle
@@ -1071,6 +1114,9 @@ class MainActivity : FragmentActivity() {
         listSelectionHint = null
         clearSelectionState()
         dismissSnackbar()
+        // v1.4.2: 검색창은 showList 때마다 빈 채로 새로 만들어지므로 검색어 상태도 함께 비운다.
+        // (예전에는 보이지 않는 검색어가 남아 목록이 조용히 걸러져, 묶은 뒤 결과가 안 보이는 원인이 됐다)
+        searchQuery = ""
         editorTitleEt = null; editorBodyEt = null; editorTagsEt = null; editorPinSwitch = null; editorSecretSwitch = null
         editorLockValue = null
         editorPhotosHeader = null; editorPhotosContainer = null; editorSaveBtn = null
@@ -1152,11 +1198,11 @@ class MainActivity : FragmentActivity() {
         col.addView(countLabel)
         listCountLabel = countLabel
 
-        // v1.4.1: 선택 모드 한 줄 힌트 배너 — 2개 이상 고르면 사라진다
+        // v1.4.1: 선택 모드 한 줄 힌트 배너 — 2개 이상 고르면 사라진다 (v1.4.2: 모드에 맞는 문구, 2줄까지)
         val hintBanner = tv(getString(R.string.quick_select_hint), 14f, pal.accent, true).apply {
             background = rounded(pal.surface2, 12f, pal.accent, 1f)
             setPadding(dp(14), dp(9), dp(14), dp(9))
-            maxLines = 1
+            maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
             visibility = View.GONE
         }
@@ -1327,60 +1373,79 @@ class MainActivity : FragmentActivity() {
         if (selectionMode == SELECT_TAGS) {
             val visibleKeys = allTags.map { it.lowercase(Locale.ROOT) }.toSet()
             selectedTagMap.keys.retainAll(visibleKeys)
+            // v1.4.2: 고를 수 있는 카테고리가 하나도 없게 되면 선택 모드를 조용히 끝낸다
+            if (allTags.isEmpty()) clearSelectionState()
         }
         val selectingTags = selectionMode == SELECT_TAGS
+        val selectingMemos = selectionMode == SELECT_MEMOS
         val tagRow = listTagRow
         if (tagRow != null) {
             tagRow.removeAllViews()
-            // '+ 그룹' 이 항상 왼쪽에 보이도록 필터 바를 항상 보여 준다
-            listTagScroll?.visibility = View.VISIBLE
-            val addChip = addGroupChip()
-            addChip.setOnClickListener {
-                clearSelectionState()
-                beginQuickGroupPick()
-            }
-            tagRow.addView(addChip, lpWrap().also { it.setMargins(dp(4), dp(4), dp(4), dp(4)) })
-            if (allTags.isNotEmpty() || tagGroups.isNotEmpty()) {
-                val allChip = chip(getString(R.string.list_tag_all), !selectingTags && activeTag == null && activeGroupId == null) {
-                    clearSelectionState()
-                    activeTag = null
-                    activeGroupId = null
-                    refreshList()
-                }
-                tagRow.addView(allChip, lpWrap().also { it.setMargins(dp(4), dp(4), dp(4), dp(4)) })
-                for (g in tagGroups) {
-                    val c = groupChip(g, !selectingTags && activeGroupId == g.id) {
-                        clearSelectionState()
-                        activeGroupId = if (activeGroupId == g.id) null else g.id
-                        activeTag = null
-                        refreshList()
-                    }
-                    tagRow.addView(c, lpWrap().also { it.setMargins(dp(4), dp(4), dp(4), dp(4)) })
-                }
-                for (t in allTags) {
-                    val key = t.lowercase(Locale.ROOT)
-                    val picked = selectingTags && selectedTagMap.containsKey(key)
-                    // v1.4.0: 길게 누르면 카테고리 선택 모드 — 그 다음부터는 탭으로 여러 개를 켜고 끈다
-                    val c = tagChip(
-                        tag = t,
-                        picked = picked,
-                        active = !selectingTags && activeTag == t,
-                        onClick = {
-                            if (selectionMode == SELECT_TAGS) {
+            if (selectingMemos) {
+                // v1.4.2: 메모 카드 선택 중에는 필터 바를 잠시 숨긴다
+                // (칩을 잘못 눌러 애써 고른 선택이 지워지지 않게)
+                listTagScroll?.visibility = View.GONE
+            } else {
+                // '+ 그룹' 이 항상 왼쪽에 보이도록 필터 바를 항상 보여 준다
+                listTagScroll?.visibility = View.VISIBLE
+                if (selectingTags) {
+                    // v1.4.2: 카테고리 선택 중에는 고를 수 있는 #태그 칩만 바로 보여 준다
+                    // (그룹 칩·전체 칩이 앞을 막아 #태그가 화면 밖으로 밀리거나 잘못 눌러 선택이 지워지는 문제 수정)
+                    for (t in allTags) {
+                        val key = t.lowercase(Locale.ROOT)
+                        val c = tagChip(
+                            tag = t,
+                            picked = selectedTagMap.containsKey(key),
+                            active = false,
+                            onClick = { toggleTagSelection(t) },
+                            onLongClick = {
+                                hapticLongPress()
                                 toggleTagSelection(t)
-                            } else {
-                                clearSelectionState()
-                                activeTag = if (activeTag == t) null else t
-                                activeGroupId = null
+                            }
+                        )
+                        tagRow.addView(c, lpWrap().also { it.setMargins(dp(4), dp(4), dp(4), dp(4)) })
+                    }
+                } else {
+                    val addChip = addGroupChip()
+                    addChip.setOnClickListener {
+                        // v1.4.2: 이미 선택 중일 때 '+ 그룹'을 다시 눌러도 선택이 지워지지 않게 한다
+                        if (selectionMode == null) beginQuickGroupPick()
+                    }
+                    tagRow.addView(addChip, lpWrap().also { it.setMargins(dp(4), dp(4), dp(4), dp(4)) })
+                    if (allTags.isNotEmpty() || tagGroups.isNotEmpty()) {
+                        val allChip = chip(getString(R.string.list_tag_all), activeTag == null && activeGroupId == null) {
+                            activeTag = null
+                            activeGroupId = null
+                            refreshList()
+                        }
+                        tagRow.addView(allChip, lpWrap().also { it.setMargins(dp(4), dp(4), dp(4), dp(4)) })
+                        for (g in tagGroups) {
+                            val c = groupChip(g, activeGroupId == g.id) {
+                                activeGroupId = if (activeGroupId == g.id) null else g.id
+                                activeTag = null
                                 refreshList()
                             }
-                        },
-                        onLongClick = {
-                            hapticLongPress()
-                            if (selectionMode == SELECT_TAGS) toggleTagSelection(t) else enterTagSelection(t)
+                            tagRow.addView(c, lpWrap().also { it.setMargins(dp(4), dp(4), dp(4), dp(4)) })
                         }
-                    )
-                    tagRow.addView(c, lpWrap().also { it.setMargins(dp(4), dp(4), dp(4), dp(4)) })
+                        for (t in allTags) {
+                            // v1.4.0: 길게 누르면 카테고리 선택 모드 — 그 다음부터는 탭으로 여러 개를 켜고 끈다
+                            val c = tagChip(
+                                tag = t,
+                                picked = false,
+                                active = activeTag == t,
+                                onClick = {
+                                    activeTag = if (activeTag == t) null else t
+                                    activeGroupId = null
+                                    refreshList()
+                                },
+                                onLongClick = {
+                                    hapticLongPress()
+                                    enterTagSelection(t)
+                                }
+                            )
+                            tagRow.addView(c, lpWrap().also { it.setMargins(dp(4), dp(4), dp(4), dp(4)) })
+                        }
+                    }
                 }
             }
         }
@@ -1533,7 +1598,11 @@ class MainActivity : FragmentActivity() {
         }
         val count = if (mode == SELECT_TAGS) selectedTagMap.size else selectedMemoIds.size
         // v1.4.1: 2개 미만일 때는 한 줄 힌트 배너를 보여 주고, 2개 이상 고르면 숨긴다
-        if (hint != null) hint.visibility = if (count < QuickGroups.MIN_SELECTION) View.VISIBLE else View.GONE
+        // v1.4.2: 모드에 맞는 문구로 바꿔 준다 (카테고리 칩 선택 vs 메모 카드 선택)
+        if (hint != null) {
+            hint.text = getString(if (mode == SELECT_TAGS) R.string.quick_select_hint_tags else R.string.quick_select_hint)
+            hint.visibility = if (count < QuickGroups.MIN_SELECTION) View.VISIBLE else View.GONE
+        }
         listSelectionCount?.text = getString(R.string.quick_select_count, count)
         val can = QuickGroups.canBundle(count)
         listBundleBtn?.let { b ->
@@ -1566,9 +1635,18 @@ class MainActivity : FragmentActivity() {
     /** 카테고리 칩 2개 이상 선택 → 입력 없이 스마트 이름으로 그룹 생성 + 바로 그 그룹 필터 적용 */
     private fun bundleSelectedTags() {
         val tags = selectedTagMap.values.toList()
-        if (!QuickGroups.canBundle(tags.size)) return
-        val group = QuickGroups.planForTags(tags, tagGroups.toList(), UUID.randomUUID().toString()) ?: return
-        val next = tagGroups.toMutableList().also { it.add(group) }
+        if (!QuickGroups.canBundle(tags.size)) {
+            // v1.4.2: 조용히 실패하지 않는다 — 왜 안 되는지 바로 알려 준다
+            showToast(R.string.quick_need_two_items)
+            return
+        }
+        val group = QuickGroups.planForTags(tags, tagGroups.toList(), UUID.randomUUID().toString())
+        if (group == null) {
+            showToast(R.string.quick_need_two_items)
+            return
+        }
+        // v1.4.2: 새 그룹을 맨 앞에 두어 필터 바에서 새 📁 그룹 칩이 바로 보이게 한다
+        val next = QuickGroups.prependGroup(tagGroups.toList(), group)
         hapticConfirm()
         clearSelectionState()
         refreshList()
@@ -1577,8 +1655,20 @@ class MainActivity : FragmentActivity() {
             activeGroupId = group.id
             activeTag = null
             refreshList()
+            scrollFilterBarToNewGroup()
             // v1.4.1: 합쳐진 직후에만 그룹 제목을 묻는다 (확인·건너뛰기 모두 합친 그룹은 그대로 유지)
             showGroupRenameDialog(group) { showGroupCreatedSnackbar(group.id, null) }
+        }
+    }
+
+    /** v1.4.2: 묶은 직후 필터 바를 맨 왼쪽으로 되돌려 새로 만든 📁 그룹 칩이 바로 보이게 한다 */
+    private fun scrollFilterBarToNewGroup() {
+        val sc = listTagScroll ?: return
+        sc.post {
+            try {
+                sc.scrollTo(0, 0)
+            } catch (_: Throwable) {
+            }
         }
     }
 
@@ -1587,7 +1677,13 @@ class MainActivity : FragmentActivity() {
         val all = memos.toList()
         val selected = all.filter { selectedMemoIds.contains(it.id) }
             .sortedWith(compareByDescending<MemoRecord> { it.pinned }.thenByDescending { it.updatedAt })
-        if (selected.isEmpty()) return
+        if (selected.isEmpty()) {
+            // v1.4.2: 조용히 돌아가지 않고 안내
+            clearSelectionState()
+            refreshList()
+            showToast(R.string.quick_no_items)
+            return
+        }
         val plan = QuickGroups.planForMemos(
             selected = selected,
             allMemos = all,
@@ -1595,10 +1691,18 @@ class MainActivity : FragmentActivity() {
             quickUnlocked = isQuickUnlocked(),
             defaultNameFormat = getString(R.string.quick_default_group_name_fmt),
             newId = UUID.randomUUID().toString()
-        ) ?: return
-        val next = tagGroups.toMutableList().also { it.add(plan.group) }
+        )
+        if (plan == null) {
+            showToast(R.string.quick_need_two_items)
+            return
+        }
+        // v1.4.2: 새 그룹을 맨 앞에 두어 필터 바에서 새 📁 그룹 칩이 바로 보이게 한다
+        val next = QuickGroups.prependGroup(tagGroups.toList(), plan.group)
         val toSave = if (plan.appliedTag != null) plan.updatedMemos else emptyList()
         val memoCount = selected.size
+        // v1.4.2: 잠긴 메모만 묶으면 그룹 필터가 잠긴 메모를 숨겨 방금 묶은 메모가 사라져 보인다 →
+        // 그럴 때는 그룹 필터를 켜지 않고 '전체' 목록에 그대로 둔다
+        val activateFilter = QuickGroups.shouldActivateGroupFilter(selected, isQuickUnlocked())
         hapticConfirm()
         clearSelectionState()
         refreshList()
@@ -1620,9 +1724,12 @@ class MainActivity : FragmentActivity() {
                 }
                 tagGroups.clear()
                 tagGroups.addAll(next)
-                activeGroupId = plan.group.id
-                activeTag = null
+                if (activateFilter) {
+                    activeGroupId = plan.group.id
+                    activeTag = null
+                }
                 refreshList()
+                scrollFilterBarToNewGroup()
                 // v1.4.1: 합쳐진 직후에만 그룹 제목을 묻는다
                 showGroupRenameDialog(plan.group) { showGroupCreatedSnackbar(plan.group.id, memoCount) }
             }
@@ -2472,6 +2579,7 @@ class MainActivity : FragmentActivity() {
             }
         }
         dlg.show()
+        protectPasswordDialog(dlg)
         track(dlg)
     }
 
@@ -2479,6 +2587,13 @@ class MainActivity : FragmentActivity() {
         // v1.4.0: 메모 선택 모드 — 길게 누르면 시작, 탭으로 여러 개를 켜고 끈다
         val selecting = selectionMode == SELECT_MEMOS
         val picked = selecting && selectedMemoIds.contains(m.id)
+        // v1.4.2: 카드와 📌 버튼 어디를 길게 눌러도 선택 모드가 시작되게 같은 동작을 쓴다
+        // (예전에는 카드 오른쪽 📌 버튼이 터치를 가로채 길게 눌러도 아무 일도 일어나지 않았다)
+        val longPressAction = View.OnLongClickListener {
+            hapticLongPress()
+            if (selectionMode == SELECT_MEMOS) toggleMemoSelection(m.id) else enterMemoSelection(m.id)
+            true
+        }
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -2495,18 +2610,17 @@ class MainActivity : FragmentActivity() {
             isClickable = true
             isFocusable = true
             setOnClickListener {
-                if (selectionMode == SELECT_MEMOS) {
-                    toggleMemoSelection(m.id)
-                } else {
-                    clearSelectionState()
-                    openMemo(m)
+                when (selectionMode) {
+                    SELECT_MEMOS -> toggleMemoSelection(m.id)
+                    // v1.4.2: 카테고리 선택 중에는 메모를 열지 않고 선택만 유지한다
+                    SELECT_TAGS -> {}
+                    else -> {
+                        clearSelectionState()
+                        openMemo(m)
+                    }
                 }
             }
-            setOnLongClickListener {
-                hapticLongPress()
-                if (selectionMode == SELECT_MEMOS) toggleMemoSelection(m.id) else enterMemoSelection(m.id)
-                true
-            }
+            setOnLongClickListener(longPressAction)
         }
 
         // v1.4.0: 선택 모드에서는 왼쪽(왼손 엄지 쪽) 가장자리에 체크 배지
@@ -2623,7 +2737,9 @@ class MainActivity : FragmentActivity() {
             } else {
                 isClickable = true
                 isFocusable = true
+                isLongClickable = true
                 setOnClickListener { togglePin(m) }
+                setOnLongClickListener(longPressAction)
             }
         }
         card.addView(pinBtn, LinearLayout.LayoutParams(dp(44), dp(44)).also { it.marginStart = dp(4) })
@@ -3327,6 +3443,7 @@ class MainActivity : FragmentActivity() {
         viewerIndex = index.coerceIn(0, photos.lastIndex)
         viewerOnClose = onClose
         currentScreen = SCREEN_VIEWER
+        applyCapturePolicy()
         renderViewer()
     }
 
@@ -3448,6 +3565,7 @@ class MainActivity : FragmentActivity() {
         val cb = viewerOnClose
         viewerOnClose = null
         if (cb != null) cb() else showList()
+        applyCapturePolicy()
     }
 
     // ---------------------------------------------------------------- category groups (v1.3.0)
@@ -3823,6 +3941,18 @@ class MainActivity : FragmentActivity() {
             setPadding(dp(16), dp(4), dp(16), dp(28))
         }
 
+        // v1.4.2: 설정 맨 위에 현재 버전을 크게 표시 — 구버전 APK를 쓰고 있지 않은지 바로 확인
+        col.addView(
+            tv(
+                getString(
+                    R.string.settings_version_badge,
+                    AppUpdateManager.currentVersionName(this),
+                    AppUpdateManager.currentVersionCode(this)
+                ),
+                15f, pal.accent, true
+            ).also { it.setPadding(dp(6), dp(6), dp(4), 0) }
+        )
+
         // ---- 보안
         col.addView(sectionHeader(getString(R.string.settings_section_security)))
         val hasPin = PinHasher.decode(prefs.pinHash) != null
@@ -3930,6 +4060,30 @@ class MainActivity : FragmentActivity() {
             autoBioRow.addView(autoBioSwitch)
             col.addView(autoBioRow, lpMatch().also { it.topMargin = dp(8) })
         }
+
+        // v1.4.2: 스크린샷 허용 (기본 켜짐) — 일반 목록·메모·설정 화면은 허용, PIN 키패드·잠김/비밀 메모는 계속 보호
+        val shotRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(pal.surface, 14f, pal.border, 1f)
+            setPadding(dp(16), dp(8), dp(12), dp(8))
+        }
+        val shotCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        shotCol.addView(tv(getString(R.string.settings_allow_screenshots), 16f, pal.text, true), lpMatch())
+        shotCol.addView(
+            tv(getString(R.string.settings_allow_screenshots_desc), 13f, pal.textTertiary).apply { setLineSpacing(0f, 1.15f) },
+            lpMatch().also { it.topMargin = dp(2) }
+        )
+        shotRow.addView(shotCol, LinearLayout.LayoutParams(0, WRAP, 1f))
+        val shotSwitch = Switch(this).apply { isChecked = prefs.allowScreenshots }
+        shotSwitch.setOnCheckedChangeListener { _, checked ->
+            prefs.allowScreenshots = checked
+            // 앱을 다시 시작하지 않아도 지금 화면부터 바로 적용된다
+            applyCapturePolicy()
+            showToast(if (checked) R.string.settings_allow_screenshots_on_toast else R.string.settings_allow_screenshots_off_toast)
+        }
+        shotRow.addView(shotSwitch)
+        col.addView(shotRow, lpMatch().also { it.topMargin = dp(8) })
 
         // ---- 화면
         col.addView(sectionHeader(getString(R.string.settings_section_display)))
@@ -4119,6 +4273,7 @@ class MainActivity : FragmentActivity() {
         }
         dlg.setOnDismissListener { shownDialogs.remove(dlg) }
         dlg.show()
+        protectPasswordDialog(dlg)
         shownDialogs.add(dlg)
     }
 
@@ -4313,6 +4468,7 @@ class MainActivity : FragmentActivity() {
         dlg.setOnDismissListener { shownDialogs.remove(dlg) }
         dlg.setOnCancelListener { pendingImportBytes = null }
         dlg.show()
+        protectPasswordDialog(dlg)
         shownDialogs.add(dlg)
     }
 

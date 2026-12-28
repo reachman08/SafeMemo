@@ -63,6 +63,17 @@ class AppPrefs(context: Context) {
             sp.edit().putBoolean(KEY_AUTO_BIO_LOCKED, value).apply()
         }
 
+    /**
+     * v1.4.2: 스크린샷 허용. 기본값 true → 일반 목록·메모·설정 화면은 스크린샷 가능,
+     * PIN 키패드·잠긴/비밀 메모 화면은 계속 FLAG_SECURE 로 보호한다.
+     * false 로 끄면 예전처럼 모든 화면에서 스크린샷을 차단한다.
+     */
+    var allowScreenshots: Boolean
+        get() = sp.getBoolean(KEY_ALLOW_SCREENSHOTS, true)
+        set(value) {
+            sp.edit().putBoolean(KEY_ALLOW_SCREENSHOTS, value).apply()
+        }
+
     companion object {
         const val PREF_FILE = "safememo_prefs"
         const val KEY_PIN = "pin_hash"
@@ -73,5 +84,6 @@ class AppPrefs(context: Context) {
         const val DEFAULT_LANG = "ko"
         const val KEY_APP_LOCK = "app_lock_enabled"
         const val KEY_AUTO_BIO_LOCKED = "auto_biometric_locked_memo"
+        const val KEY_ALLOW_SCREENSHOTS = "allow_screenshots"
     }
 }

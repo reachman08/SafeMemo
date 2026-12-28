@@ -124,7 +124,7 @@
     <string name="settings_about_privacy">No ads, analytics, or tracking. Memos, tags, photos, and PIN never leave your phone. The INTERNET permission is used only for the manual \"Check GitHub for updates\" button on this screen and downloading the APK.</string>
     <string name="settings_about_encryption">Memos &amp; photos: AES-256-GCM (Android Keystore key) · PIN: PBKDF2-HMAC-SHA256 hash · Backup: AES-256-GCM (backup password)</string>
     <string name="settings_about_version">SecretMemo v%1$s (build %2$d)</string>
-    <string name="settings_about_secure">This app blocks screenshots and recent-app previews (FLAG_SECURE).</string>
+    <string name="settings_about_secure">Screenshots follow Settings → Security → Allow screenshots (on by default for normal list, memo and settings screens). PIN keypad and secret memo screens stay protected (FLAG_SECURE).</string>
     <string name="backup_export_dialog_title">Set a backup password</string>
     <string name="backup_export_dialog_message">This password is used when restoring from Google Drive, BeeFiles, or on a new phone. Use at least 8 characters.</string>
     <string name="backup_password_hint">Backup password</string>
@@ -283,8 +283,16 @@
     <string name="quick_default_group_name_fmt">Group %d</string>
     <string name="quick_selected_desc">Selected</string>
     <!-- v1.4.1: no upfront title input — ask for the group title only after merging -->
-    <string name="quick_select_hint">Tap 2 or more items to select</string>
+    <string name="quick_select_hint">Tap 2 or more memo cards to select (long-press also works)</string>
     <string name="quick_post_group_title">Title for the merged group</string>
     <string name="quick_skip_btn">Skip</string>
     <string name="quick_no_items">Nothing to group</string>
+    <!-- v1.4.2: allow screenshots · grouping guidance/bug fixes -->
+    <string name="quick_select_hint_tags">Tap 2 or more #category chips above to select</string>
+    <string name="quick_need_two_items">Select 2 or more items.</string>
+    <string name="settings_allow_screenshots">Allow screenshots</string>
+    <string name="settings_allow_screenshots_desc">Allow on normal list and memo screens (password screens and secret memos stay protected)</string>
+    <string name="settings_allow_screenshots_on_toast">Screenshots allowed. PIN keypad and secret memo screens stay protected.</string>
+    <string name="settings_allow_screenshots_off_toast">Screenshots blocked on all screens.</string>
+    <string name="settings_version_badge">Version v%1$s (build %2$d)</string>
 </resources>
