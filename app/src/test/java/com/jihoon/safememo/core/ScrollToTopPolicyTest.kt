@@ -10,7 +10,7 @@ import org.junit.Test
  * - 삼성/지보드 클립보드·붙여넣기로 여러 글자가 들어오면 맨 위로
  * - 줄바꿈이 섞인 여러 글자 삽입도 맨 위로
  * - 붙여넣기 메뉴 · 저장 · 열기 같은 명시적 동작은 항상 맨 위로
- * - 240dp 넘게 내려갔을 때만 '↑ 맨 위' 알약 버튼 표시
+ * - v1.4.6: '↑ 맨 위' 버튼은 편집기 안이면 스크롤 위치와 상관없이 항상 보인다(240dp 문턱 없음)
  */
 class ScrollToTopPolicyTest {
 
@@ -88,16 +88,23 @@ class ScrollToTopPolicyTest {
         assertFalse(ScrollToTopPolicy.shouldScrollOnKeyboardClose(hadInsert = false))
     }
 
-    // ---- '↑ 맨 위' 알약 버튼 ----
+    // ---- v1.4.6: '↑ 맨 위' 버튼은 편집기에서 항상 보인다 ----
 
     @Test
-    fun quickButton_showsOnlyWhenScrolledDown() {
-        val threshold = 240 * 3 // 예: 240dp × density 3
-        assertFalse(ScrollToTopPolicy.shouldShowQuickButton(0, threshold))
-        assertFalse(ScrollToTopPolicy.shouldShowQuickButton(240, threshold))
-        assertFalse(ScrollToTopPolicy.shouldShowQuickButton(threshold, threshold))
-        assertTrue(ScrollToTopPolicy.shouldShowQuickButton(threshold + 1, threshold))
-        assertTrue(ScrollToTopPolicy.shouldShowQuickButton(5000, threshold))
+    fun topButton_alwaysVisibleInsideEditor() {
+        // 스크롤 위치·저장 전 여부·키보드 상태를 따지지 않는다 — 편집기 안이면 언제나 true
+        assertTrue(ScrollToTopPolicy.shouldShowTopButton(inEditor = true))
+    }
+
+    @Test
+    fun topButton_notShownOutsideEditor() {
+        assertFalse(ScrollToTopPolicy.shouldShowTopButton(inEditor = false))
+    }
+
+    @Test
+    fun topButton_alwaysScrollsToTop() {
+        // 이미 맨 위에 있어도 눌리면 맨 위로 — 키보드가 열려 있어도, 저장 전이어도 동작한다
+        assertTrue(ScrollToTopPolicy.shouldScrollOnTopButton())
     }
 
     @Test
@@ -110,7 +117,6 @@ class ScrollToTopPolicyTest {
     @Test
     fun constants_areStable() {
         assertTrue(ScrollToTopPolicy.LARGE_INSERT_THRESHOLD == 20)
-        assertTrue(ScrollToTopPolicy.QUICK_BUTTON_THRESHOLD_DP == 240)
         assertTrue(ScrollToTopPolicy.SETTLE_DELAY_MS == 120L)
     }
 }

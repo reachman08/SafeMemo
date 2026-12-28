@@ -3459,6 +3459,25 @@ class MainActivity : FragmentActivity() {
         val backBtn = iconBtn("←", getString(R.string.common_back))
         backBtn.setOnClickListener { requestEditorBack() }
         header.addView(backBtn, square(dp(46)))
+        // v1.4.6: '↑ 맨 위' 알약은 편집기 상단 막대(← 바로 옆, 왼손이 편한 왼쪽)에 항상 보인다.
+        // 스크롤 위치·키보드 상태와 상관없이, 저장하기 전에도 언제든 누를 수 있다.
+        // 상단 막대는 소프트 키보드·IME 띠·플로팅 도구막대가 절대 가리지 못한다.
+        val topBtn = TextView(this).apply {
+            text = getString(R.string.editor_scroll_top_btn)
+            contentDescription = getString(R.string.editor_scroll_top_desc)
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(pal.accent)
+            gravity = Gravity.CENTER
+            background = rippleBg(rounded(pal.surface2, 18f, pal.accent, 1.5f), pal.ripple)
+            setPadding(dp(12), 0, dp(12), 0)
+            minHeight = dp(40)
+            minWidth = dp(44)
+            isClickable = true
+            isFocusable = false // 포커스를 뺏지 않아 키보드·커서·저장 전 편집 내용이 그대로 유지된다
+            setOnClickListener { scrollToEditorTop(smooth = true) }
+        }
+        header.addView(topBtn, LinearLayout.LayoutParams(WRAP, dp(40)).also { it.marginStart = dp(4) })
         header.addView(
             tv(getString(if (d.isNew) R.string.editor_title_new else R.string.editor_title_edit), 21f, pal.text, true),
             LinearLayout.LayoutParams(0, WRAP, 1f).also { it.marginStart = dp(6) }
@@ -3649,39 +3668,14 @@ class MainActivity : FragmentActivity() {
         bottom.addView(cancelBtn, LinearLayout.LayoutParams(WRAP, dp(56)).also { it.marginStart = dp(10) })
         root.addView(bottom)
 
-        // v1.4.5: 왼손잡이 배려 — 내려 읽다가도 왼쪽 아래 '↑ 맨 위' 알약 한 번으로 제목으로 복귀
-        val topPill = TextView(this).apply {
-            text = getString(R.string.editor_scroll_top_btn)
-            contentDescription = getString(R.string.editor_scroll_top_desc)
-            textSize = 14f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(pal.accent)
-            gravity = Gravity.CENTER
-            background = rippleBg(rounded(pal.surface2, 18f, pal.accent, 1.5f), pal.ripple)
-            setPadding(dp(14), dp(9), dp(14), dp(9))
-            elevation = dp(6).toFloat()
-            isClickable = true
-            isFocusable = false // 포커스를 뺏지 않아 키보드·커서가 그대로 유지된다
-            visibility = View.GONE
-            setOnClickListener { scrollToEditorTop(smooth = true) }
-        }
-        scroll.setOnScrollChangeListener { _, _, scrollY, _, _ ->
-            val show = ScrollToTopPolicy.shouldShowQuickButton(
-                scrollY, dp(ScrollToTopPolicy.QUICK_BUTTON_THRESHOLD_DP)
-            )
-            val vis = if (show) View.VISIBLE else View.GONE
-            if (topPill.visibility != vis) topPill.visibility = vis
-        }
-
-        // 편집기를 FrameLayout 으로 감싸 '↑ 맨 위' 알약을 스크롤 위에 띄운다
+        // v1.4.6: 떠 있던 '↑ 맨 위' 알약(240dp 문턱·맨 위에서 자동 숨김)은 없앴다.
+        // 이제 '↑ 맨 위' 는 위 상단 막대에 항상 떠 있어 본문을 가리지도, 중복되지도 않는다.
+        // 편집기를 FrameLayout 으로 감싸 키보드가 닫힐 때(IME 인셋 변화)를 감지한다
         val frame = FrameLayout(this).apply {
             setBackgroundColor(pal.bg)
             isFocusableInTouchMode = true
         }
         frame.addView(root, FrameLayout.LayoutParams(MATCH, MATCH))
-        frame.addView(topPill, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.START).also {
-            it.setMargins(dp(16), 0, 0, dp(92))
-        })
 
         // v1.4.5: 키보드가 닫혔을 때 — 그 사이에 내용을 넣은 적이 있으면 제목 맨 위로
         var imeWasVisible = false
