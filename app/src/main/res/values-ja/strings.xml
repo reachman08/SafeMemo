@@ -273,4 +273,13 @@
     <string name="tag_groups_edit_desc">グループを編集</string>
     <string name="tag_groups_tags_none">（カテゴリなし）</string>
     <string name="backup_import_confirm_groups">カテゴリグループ%1$d件も一緒に復元されます。</string>
+    <!-- v1.4.0: 長押しで複数選択してワンタップでグループにまとめる -->
+    <string name="quick_select_count">%1$d件選択中</string>
+    <string name="quick_bundle_btn">📁 グループにまとめる</string>
+    <string name="quick_cancel_btn">✕ キャンセル</string>
+    <string name="quick_rename_action">名前を変更</string>
+    <string name="quick_group_created">📁「%1$s」グループを作成しました</string>
+    <string name="quick_memo_bundled">📁「%1$s」（メモ%2$d件）をまとめました</string>
+    <string name="quick_default_group_name_fmt">グループ%d</string>
+    <string name="quick_selected_desc">選択中</string>
 </resources>

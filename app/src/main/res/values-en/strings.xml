@@ -273,4 +273,13 @@
     <string name="tag_groups_edit_desc">Edit group</string>
     <string name="tag_groups_tags_none">(no categories)</string>
     <string name="backup_import_confirm_groups">%1$d category group(s) will also be restored.</string>
+    <!-- v1.4.0: long-press multi-select and bundle into a group in one tap -->
+    <string name="quick_select_count">%1$d selected</string>
+    <string name="quick_bundle_btn">📁 Group them</string>
+    <string name="quick_cancel_btn">✕ Cancel</string>
+    <string name="quick_rename_action">Rename</string>
+    <string name="quick_group_created">📁 \"%1$s\" group created</string>
+    <string name="quick_memo_bundled">📁 \"%1$s\" (%2$d memos) grouped</string>
+    <string name="quick_default_group_name_fmt">Group %d</string>
+    <string name="quick_selected_desc">Selected</string>
 </resources>

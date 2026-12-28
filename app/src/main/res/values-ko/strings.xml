@@ -273,4 +273,13 @@
     <string name="tag_groups_edit_desc">그룹 편집</string>
     <string name="tag_groups_tags_none">(카테고리 없음)</string>
     <string name="backup_import_confirm_groups">카테고리 그룹 %1$d개도 함께 복원됩니다.</string>
+    <!-- v1.4.0: 길게 눌러 여러 개 선택 → 한 번에 그룹으로 묶기 -->
+    <string name="quick_select_count">%1$d개 선택됨</string>
+    <string name="quick_bundle_btn">📁 그룹으로 묶기</string>
+    <string name="quick_cancel_btn">✕ 취소</string>
+    <string name="quick_rename_action">이름 바꾸기</string>
+    <string name="quick_group_created">📁 \"%1$s\" 그룹 생성됨</string>
+    <string name="quick_memo_bundled">📁 \"%1$s\" (%2$d개 메모) 묶음 완료</string>
+    <string name="quick_default_group_name_fmt">묶음 %d</string>
+    <string name="quick_selected_desc">선택됨</string>
 </resources>
