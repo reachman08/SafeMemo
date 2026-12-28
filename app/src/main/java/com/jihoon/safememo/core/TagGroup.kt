@@ -12,7 +12,11 @@ import java.util.Locale
  * - 한 카테고리(태그)가 여러 그룹에 동시에 들어갈 수 있다 (예: "중요"=[A, C], "전체업무"=[A, B, C]).
  * - 태그 비교는 앞뒤 공백·맨 앞 '#'·대소문자를 무시한다.
  * - 그룹 삭제는 그룹 목록에서만 빼는 것 — 메모와 태그는 절대 지우지 않는다.
- * - 잠긴 메모(비밀 메모·개별 비밀번호)의 태그는 빠른 확인(10분) 중이 아니면 필터에도 노출하지 않는다.
+ * - v1.4.3: 그룹(📁) 필터는 잠긴 메모(비밀 메모·개별 비밀번호)도 포함한다 — 카드에는 제목·🔒/🔑·저장 날짜만
+ *   보여 주고 본문·사진·태그는 그대로 숨긴다. 잠긴 메모에만 있는 숨은 태그(#비밀태그)는 빠른 확인(10분) 중이 아니면
+ *   태그 칩·검색으로 노출하지 않는다.
+ * - v1.4.3 폴더 동작: 어떤 그룹에든 들어 있는 메모는 기본 '전체' 목록(그룹·태그 필터 없음 · 검색어 없음)에 보이지 않고
+ *   그 그룹 안에서만 보인다. 검색(검색어 있음)은 그룹에 든 메모까지 전체에서 찾는다.
  */
 data class TagGroup(
     val id: String,
@@ -120,36 +124,61 @@ object TagGroups {
             .distinct()
             .sorted()
 
+    /** 이 메모가 어느 그룹에든(하나라도) 들어 있는가 — 그룹 태그와 하나라도 일치하면 true (OR, 대소문자·'#'·공백 무시) */
+    fun belongsToAnyGroup(memo: MemoRecord, groups: List<TagGroup>): Boolean =
+        groups.any { matches(memo, it) }
+
     /**
-     * 메모 목록 필터링.
-     * - 필터 없음: 모든 메모(잠긴 메모는 제목으로만 검색 — 기존 동작 그대로)
-     * - 카테고리 필터: 그 태그가 있는 메모만 (잠긴 메모는 빠른 확인 중일 때만)
-     * - 그룹 필터: 그룹의 어떤 태그든 하나라도 있는 메모만 (OR 일치, 잠긴 메모는 빠른 확인 중일 때만)
-     * - 잠긴 메모의 태그가 필터를 통해 드러나지 않도록, 잠겨 있고 빠른 확인 중이 아니면 제외한다.
+     * 메모 목록 필터링 (v1.4.3).
+     * - 기본 '전체' 목록(그룹·태그 필터 없음, 검색어 없음): 어느 그룹에도 들어 있지 않은 메모만 보인다.
+     *   그룹에 넣은 메모는 그 그룹(📁) 안에서만 보인다 — 그룹을 지우면(메모·태그는 남음) 다시 '전체'에 나타난다.
+     *   잠긴 메모도 제목만 보인다(기존 동작 그대로).
+     * - 그룹 필터(📁): 그룹의 어떤 태그든 하나라도 있는 메모 (OR 일치).
+     *   **잠긴 메모(비밀 메모·개별 비밀번호)도 빠른 확인 중이 아니어도 포함한다** — 사용자가 직접 넣은 그룹에서
+     *   메모가 0개로 사라지던 버그 수정. 카드 렌더링 쪽([MemoCardPrivacy])이 잠긴 메모의 본문·사진·태그를 계속 숨기고
+     *   제목·🔒/🔑·저장 날짜만 보여 준다.
+     * - 카테고리(#태그) 필터: 그 태그가 있는 메모(그룹에 든 메모 포함). 잠긴 메모는 그 태그가 이미 보이는 태그
+     *   (잠기지 않은 메모에도 있는 태그)일 때만 포함한다 — 잠긴 메모에만 있는 숨은 태그(#비밀태그)는
+     *   빠른 확인 중이 아니면 절대 드러나지 않는다.
+     * - 검색어가 있으면 그룹에 든 메모까지 전체에서 찾는다. 잠긴 메모(빠른 확인 전)는 제목으로만 검색된다 —
+     *   본문·태그는 검색으로도 드러나지 않는다.
      */
     fun filter(
         memos: List<MemoRecord>,
         activeTag: String?,
         activeGroup: TagGroup?,
         query: String,
-        quickUnlocked: Boolean
+        quickUnlocked: Boolean,
+        /** 폴더 동작에 쓰는 전체 그룹 목록 — '전체' 목록에서 그룹에 든 메모를 숨기기 위해 필요하다 */
+        allGroups: List<TagGroup> = emptyList()
     ): List<MemoRecord> {
         val q = query.trim()
+        val rootView = activeTag == null && activeGroup == null && q.isEmpty()
+        // 빠른 확인 중이 아니면 '지금 화면에 보이는 태그'(잠기지 않은 메모의 태그)만 공개된 태그다.
+        // 잠긴 메모에만 있는 숨은 태그로는 잠긴 메모가 걸리지 않게 한다.
+        val visibleTagKeys: Set<String>? = if (quickUnlocked) null else
+            visibleTags(memos, quickUnlocked = false)
+                .map { normalizeTag(it).lowercase(Locale.ROOT) }
+                .toHashSet()
+        val activeTagKey = activeTag?.let { normalizeTag(it).lowercase(Locale.ROOT) }
         return memos.filter { m ->
-            val searchable = !m.isLocked || quickUnlocked
-            if (!searchable) {
-                // 잠긴 메모: 태그·그룹 필터가 걸려 있으면 보이지 않고, 없으면 제목으로만 검색된다
-                activeTag == null && activeGroup == null && (q.isEmpty() || m.title.contains(q, true))
-            } else {
-                val tagOk = when {
-                    activeTag != null -> m.tags.any { it.equals(activeTag, ignoreCase = true) }
-                    activeGroup != null -> matches(m, activeGroup)
-                    else -> true
+            val locked = m.isLocked && !quickUnlocked
+            // v1.4.3 폴더 동작: 기본 '전체' 목록에는 어느 그룹에도 안 들어간 메모만 보인다
+            if (rootView && allGroups.isNotEmpty() && belongsToAnyGroup(m, allGroups)) return@filter false
+            val filterOk = when {
+                activeGroup != null -> matches(m, activeGroup)
+                activeTag != null -> {
+                    val hasTag = m.tags.any { normalizeTag(it).lowercase(Locale.ROOT) == activeTagKey }
+                    if (!hasTag) false
+                    else !locked || visibleTagKeys == null || activeTagKey in visibleTagKeys
                 }
-                val queryOk = q.isEmpty() || m.title.contains(q, true) || m.body.contains(q, true) ||
-                    m.tags.any { it.contains(q, true) }
-                tagOk && queryOk
+                else -> true
             }
+            if (!filterOk) return@filter false
+            if (q.isEmpty()) return@filter true
+            // 잠긴 메모(빠른 확인 전)는 제목으로만 검색된다 — 본문·태그는 검색으로도 드러나지 않는다
+            if (locked) m.title.contains(q, true)
+            else m.title.contains(q, true) || m.body.contains(q, true) || m.tags.any { it.contains(q, true) }
         }
     }
 }

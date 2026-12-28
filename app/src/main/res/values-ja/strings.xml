@@ -295,4 +295,8 @@
     <string name="settings_allow_screenshots_on_toast">スクリーンショットを許可しました。PINキーパッド・秘密メモ画面は引き続き保護されます。</string>
     <string name="settings_allow_screenshots_off_toast">すべての画面でスクリーンショットをブロックしました。</string>
     <string name="settings_version_badge">バージョン v%1$s（ビルド %2$d）</string>
+
+    <!-- v1.4.3: グループに入れたメモは「全体」から隠す・空のグループ案内 -->
+    <string name="group_empty_hint">このグループにメモがありません。</string>
+    <string name="list_root_all_grouped">グループに入れたメモは「全体」に表示されません。\n上の📁グループチップを押して確認してください。</string>
 </resources>

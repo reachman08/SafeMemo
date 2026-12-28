@@ -507,20 +507,24 @@ class QuickGroupTest {
     fun shouldActivateGroupFilter_normalMemosShowInNewGroup() {
         val m1 = memo("n-1")
         val m2 = memo("n-2")
+        val other = memo("n-3")
         assertTrue(QuickGroups.shouldActivateGroupFilter(listOf(m1, m2), quickUnlocked = false))
         // 실제로 새 그룹 필터를 켰을 때 두 메모가 모두 보인다
-        val plan = QuickGroups.planForMemos(listOf(m1, m2), listOf(m1, m2), emptyList(), false, fmtKo, "g-n")!!
-        val shown = TagGroups.filter(plan.updatedMemos, null, plan.group, "", false)
+        val plan = QuickGroups.planForMemos(listOf(m1, m2), listOf(m1, m2, other), emptyList(), false, fmtKo, "g-n")!!
+        val all = plan.updatedMemos + other
+        val shown = TagGroups.filter(all, null, plan.group, "", false, listOf(plan.group))
         assertEquals(listOf("n-1", "n-2"), shown.map { it.id })
+        // 폴더 동작(v1.4.3): 묶은 두 메모는 '전체'에서 빠지고, 묶지 않은 n-3 만 '전체'에 남는다
+        val root = TagGroups.filter(all, null, null, "", false, listOf(plan.group))
+        assertEquals(listOf("n-3"), root.map { it.id })
     }
 
     @Test
-    fun shouldActivateGroupFilter_onlyLockedMemosStayOnAllList() {
-        // 잠긴 메모만 묶으면 그룹 필터가 잠긴 메모를 숨겨 방금 묶은 메모가 사라져 보인다 → 필터를 켜지 않는다
+    fun shouldActivateGroupFilter_lockedMemosAlsoActivateAndShowInNewGroup() {
+        // v1.4.3: 그룹 필터가 잠긴 메모도 제목·🔒로 보여 주므로 잠긴 메모만 묶어도 새 그룹 필터를 켠다
         val secret = memo("s-1", isSecret = true)
         val locked = memo("l-1", lockHash = "aGFzaA")
-        assertFalse(QuickGroups.shouldActivateGroupFilter(listOf(secret, locked), quickUnlocked = false))
-        // 묶은 결과는 그룹과 태그가 정상적으로 만들어지고, 잠금 필드는 그대로 보존된다
+        assertTrue(QuickGroups.shouldActivateGroupFilter(listOf(secret, locked), quickUnlocked = false))
         val plan = QuickGroups.planForMemos(listOf(secret, locked), listOf(secret, locked), emptyList(), false, fmtKo, "g-l")!!
         assertEquals("묶음 1", plan.appliedTag)
         assertEquals("묶음 1", plan.group.name)
@@ -528,9 +532,25 @@ class QuickGroupTest {
         assertEquals(2, plan.updatedMemos.size)
         assertTrue(plan.updatedMemos.all { it.isLocked })
         assertTrue(plan.updatedMemos.all { it.tags.contains("묶음 1") })
-        // 빠른 확인(10분) 중에는 그룹 필터에도 보인다
-        assertTrue(TagGroups.filter(plan.updatedMemos, null, plan.group, "", true).size == 2)
-        assertTrue(QuickGroups.shouldActivateGroupFilter(listOf(secret, locked), quickUnlocked = true))
+        // 빠른 확인 전에도 새 그룹 필터에 두 메모가 보인다 (카드에는 제목·🔒·날짜만)
+        assertEquals(
+            listOf("s-1", "l-1"),
+            TagGroups.filter(plan.updatedMemos, null, plan.group, "", false).map { it.id }
+        )
+        // 폴더 동작: 그룹에 든 두 메모는 '전체' 목록에서 빠진다
+        assertTrue(TagGroups.filter(plan.updatedMemos, null, null, "", false, listOf(plan.group)).isEmpty())
+        // 빠른 확인(10분) 중에도 그룹 필터에 보인다
+        assertEquals(2, TagGroups.filter(plan.updatedMemos, null, plan.group, "", true).size)
+    }
+
+    @Test
+    fun shouldActivateGroupFilter_needsTwoDistinctMemos() {
+        val m = memo("n-1")
+        assertFalse(QuickGroups.shouldActivateGroupFilter(emptyList(), quickUnlocked = false))
+        assertFalse(QuickGroups.shouldActivateGroupFilter(listOf(m), quickUnlocked = false))
+        // 같은 메모를 두 번 넣어도 1개로 센다
+        assertFalse(QuickGroups.shouldActivateGroupFilter(listOf(m, m), quickUnlocked = false))
+        assertTrue(QuickGroups.shouldActivateGroupFilter(listOf(m, memo("n-2")), quickUnlocked = false))
     }
 
     @Test

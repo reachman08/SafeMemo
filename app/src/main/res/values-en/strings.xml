@@ -295,4 +295,8 @@
     <string name="settings_allow_screenshots_on_toast">Screenshots allowed. PIN keypad and secret memo screens stay protected.</string>
     <string name="settings_allow_screenshots_off_toast">Screenshots blocked on all screens.</string>
     <string name="settings_version_badge">Version v%1$s (build %2$d)</string>
+
+    <!-- v1.4.3: grouped memos hidden from 'All' · empty group hint -->
+    <string name="group_empty_hint">No memos in this group.</string>
+    <string name="list_root_all_grouped">Memos placed in a group are hidden from ‘All’.\nTap a 📁 group chip above to view them.</string>
 </resources>

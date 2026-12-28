@@ -189,13 +189,13 @@ object QuickGroups {
     }
 
     /**
-     * v1.4.2: 묶은 직후 그 그룹 필터를 켜면 목록에 보이는 메모가 있는가.
-     * 잠긴 메모(비밀 메모·개별 비밀번호)는 빠른 확인(10분) 중이 아니면 그룹 필터에서 빠진다(태그 비노출 규칙).
-     * → 잠긴 메모만 묶었을 때 그룹 필터를 켜면 방금 묶은 메모가 전부 사라져 보이므로,
-     *   그럴 때는 필터를 켜지 않고 '전체' 목록에 그대로 두어 묶인 결과가 바로 보이게 한다.
+     * v1.4.3: 묶은 직후 그 그룹 필터를 켤지 정한다.
+     * v1.4.3부터 그룹(📁) 필터는 잠긴 메모(비밀 메모·개별 비밀번호)도 포함해 제목·🔒·날짜만 보여 주므로
+     * (카드의 본문·사진·태그는 계속 숨김), 잠긴 메모만 묶었어도 2개 이상 묶었으면 그룹 필터를 켠다 —
+     * 방금 묶은 메모가 새 📁 그룹 칩을 눌렀을 때 그대로 보인다.
      */
     fun shouldActivateGroupFilter(selected: List<MemoRecord>, quickUnlocked: Boolean): Boolean =
-        selected.any { quickUnlocked || !it.isLocked }
+        selected.distinctBy { it.id }.size >= MIN_SELECTION
 
     /** v1.4.2: 새로 만든 그룹을 맨 앞에 둔다 — 필터 바에서 새 📁 그룹 칩이 바로 보이도록 */
     fun prependGroup(existing: List<TagGroup>, group: TagGroup): List<TagGroup> =

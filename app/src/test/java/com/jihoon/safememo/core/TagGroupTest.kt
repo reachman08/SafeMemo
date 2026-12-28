@@ -174,14 +174,110 @@ class TagGroupTest {
     }
 
     @Test
-    fun filter_lockedMemosDoNotLeakThroughTagOrGroupFilterWhenNotQuickUnlocked() {
+    fun filter_groupIncludesLockedMemosEvenWhenNotQuickUnlocked() {
+        // v1.4.3: 그룹(📁) 필터는 잠긴 메모(비밀 메모·개별 비밀번호)도 포함한다 — 카드에는 제목·🔒/🔑·날짜만 보여 준다
         val memos = listOf(memoA, memoB, secretAC, lockedAC)
         val byGroup = TagGroups.filter(memos, null, groupAC, "", quickUnlocked = false)
-        assertEquals(listOf("m-a"), byGroup.map { it.id })
+        assertEquals(listOf("m-a", "m-s", "m-l"), byGroup.map { it.id })
+        // 그룹에 포함돼도 잠긴 메모의 잠금 상태는 그대로다 (카드가 본문·사진·태그를 숨기는 근거)
+        assertTrue(byGroup.first { it.id == "m-s" }.isLocked)
+        assertTrue(byGroup.first { it.id == "m-l" }.isLocked)
+        assertFalse(byGroup.first { it.id == "m-a" }.isLocked)
+    }
+
+    @Test
+    fun filter_tagFilterIncludesLockedMemoOnlyWhenTagIsAlreadyVisible() {
+        val memos = listOf(memoA, memoB, secretAC, lockedAC)
+        // 'A목록'은 잠기지 않은 memoA 에도 있으므로 이미 보이는 태그 → 같은 태그를 가진 잠긴 메모도 함께 걸린다
         val byTag = TagGroups.filter(memos, "A목록", null, "", quickUnlocked = false)
-        assertEquals(listOf("m-a"), byTag.map { it.id })
+        assertEquals(listOf("m-a", "m-s", "m-l"), byTag.map { it.id })
+        // '비밀태그'는 잠긴 메모에만 있다 → 빠른 확인 전에는 숨은 태그이므로 잠긴 메모가 걸리지 않는다
         val bySecretTag = TagGroups.filter(memos, "비밀태그", null, "", quickUnlocked = false)
         assertTrue(bySecretTag.isEmpty())
+    }
+
+    @Test
+    fun filter_groupWithSearchQuery_lockedMemoMatchesTitleOnly() {
+        val memos = listOf(memoA, secretAC, lockedAC)
+        val byTitle = TagGroups.filter(memos, null, groupAC, "잠긴 제목", quickUnlocked = false)
+        assertEquals(listOf("m-l"), byTitle.map { it.id })
+        // 잠긴 메모는 그룹 안에서도 본문·숨은 태그로 검색되지 않는다
+        assertTrue(TagGroups.filter(memos, null, groupAC, "본문 m-s", quickUnlocked = false).isEmpty())
+        assertTrue(TagGroups.filter(memos, null, groupAC, "비밀태그", quickUnlocked = false).isEmpty())
+    }
+
+    // ---------- v1.4.3: 폴더 동작 — 그룹에 넣은 메모는 '전체' 목록에서 숨김 (사용자 #15219) ----------
+
+    @Test
+    fun rootList_hidesMemosInAnyGroup_andShowsOnlyUngroupedMemos() {
+        val memos = listOf(memoA, memoB, memoC, memoD)
+        val groups = listOf(groupAC) // A목록·C목록
+        val root = TagGroups.filter(memos, null, null, "", quickUnlocked = false, allGroups = groups)
+        // 그룹에 든 memoA(A목록)·memoC(C목록)는 '전체'에 안 보이고, 안 든 memoB·memoD만 보인다
+        assertEquals(listOf("m-b", "m-d"), root.map { it.id })
+    }
+
+    @Test
+    fun rootList_hidesLockedGroupedMemoToo_andGroupChipShowsAllLockedAndUnlocked() {
+        val memos = listOf(memoA, memoB, secretAC, lockedAC)
+        val groups = listOf(groupAC)
+        val root = TagGroups.filter(memos, null, null, "", quickUnlocked = false, allGroups = groups)
+        assertEquals(listOf("m-b"), root.map { it.id })
+        // 📁 그룹 칩을 누르면 잠긴 메모까지 모두 보인다 (잠금 상태는 그대로)
+        val inGroup = TagGroups.filter(memos, null, groupAC, "", quickUnlocked = false, allGroups = groups)
+        assertEquals(listOf("m-a", "m-s", "m-l"), inGroup.map { it.id })
+        assertEquals(2, inGroup.count { it.isLocked })
+    }
+
+    @Test
+    fun rootList_showsGroupedMemosAgainAfterTheirGroupIsDeleted() {
+        val memos = listOf(memoA, memoB, memoC, memoD)
+        val groups = listOf(groupAC, TagGroup("group-bd", "미팅", listOf("B목록", "D목록")))
+        // 모든 메모가 두 그룹 중 하나에 들어가 있으면 '전체'는 비어 있다
+        assertTrue(TagGroups.filter(memos, null, null, "", false, groups).isEmpty())
+        // '미팅'(B목록·D목록) 그룹을 지워도 메모·태그는 그대로 → 이제 그 그룹에만 있던 memoB·memoD 가 '전체'에 돌아온다
+        // (아직 '중요'(A목록·C목록) 그룹에 든 memoA·memoC 는 계속 숨는다)
+        val afterDeleteBd = TagGroups.without(groups, "group-bd")
+        assertEquals(listOf("m-b", "m-d"), TagGroups.filter(memos, null, null, "", false, afterDeleteBd).map { it.id })
+        // '중요' 그룹만 지우면 그 그룹에만 있던 memoA·memoC 가 '전체'로 돌아오고, 아직 '미팅'에 든 memoB·memoD 는 숨는다
+        val afterDeleteAc = TagGroups.without(groups, groupAC.id)
+        assertEquals(listOf("m-a", "m-c"), TagGroups.filter(memos, null, null, "", false, afterDeleteAc).map { it.id })
+        // 그룹을 모두 지우면 모든 메모가 '전체'에 보인다
+        assertEquals(listOf("m-a", "m-b", "m-c", "m-d"), TagGroups.filter(memos, null, null, "", false, emptyList()).map { it.id })
+    }
+
+    @Test
+    fun search_findsGroupedMemosAcrossAllWithLockedPrivacyKept() {
+        val memos = listOf(memoA, memoB, memoC, secretAC, lockedAC)
+        val groups = listOf(groupAC)
+        // 검색어가 있으면 그룹에 든 메모까지 전체에서 찾는다 (제목·본문)
+        assertEquals(listOf("m-a"), TagGroups.filter(memos, null, null, "메모 m-a", false, groups).map { it.id })
+        assertEquals(listOf("m-c"), TagGroups.filter(memos, null, null, "본문 m-c", false, groups).map { it.id })
+        // 잠긴 메모는 검색해도 제목으로만 걸린다 — 본문·숨은 태그는 검색으로 드러나지 않는다
+        assertEquals(listOf("m-s"), TagGroups.filter(memos, null, null, "비밀 제목", false, groups).map { it.id })
+        assertEquals(listOf("m-l"), TagGroups.filter(memos, null, null, "잠긴 제목", false, groups).map { it.id })
+        assertTrue(TagGroups.filter(memos, null, null, "본문 m-s", false, groups).isEmpty())
+        assertTrue(TagGroups.filter(memos, null, null, "비밀태그", false, groups).isEmpty())
+    }
+
+    @Test
+    fun tagFilter_showsGroupedMemosMatchingTheTag() {
+        // '전체'에서만 숨길 뿐, 특정 #태그 칩으로 찾으면 그룹에 든 메모도 해당 태그면 보인다
+        val memos = listOf(memoA, memoB, memoC, memoD)
+        val groups = listOf(groupAC)
+        assertEquals(listOf("m-a"), TagGroups.filter(memos, "A목록", null, "", false, groups).map { it.id })
+        assertEquals(listOf("m-d"), TagGroups.filter(memos, "D목록", null, "", false, groups).map { it.id })
+    }
+
+    @Test
+    fun belongsToAnyGroup_isTrueWhenAnyGroupTagMatches() {
+        val groups = listOf(groupAC, TagGroup("group-bd", "미팅", listOf("B목록", "D목록")))
+        assertTrue(TagGroups.belongsToAnyGroup(memoA, groups))
+        assertTrue(TagGroups.belongsToAnyGroup(memoB, groups))
+        assertTrue(TagGroups.belongsToAnyGroup(secretAC, groups))
+        assertFalse(TagGroups.belongsToAnyGroup(memo("m-x", listOf("기타")), groups))
+        assertFalse(TagGroups.belongsToAnyGroup(memo("m-y", emptyList()), groups))
+        assertFalse(TagGroups.belongsToAnyGroup(memoA, emptyList()))
     }
 
     @Test

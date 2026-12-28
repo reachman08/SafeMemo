@@ -295,4 +295,8 @@
     <string name="settings_allow_screenshots_on_toast">스크린샷을 허용했습니다. PIN 키패드·비밀 메모 화면은 계속 보호됩니다.</string>
     <string name="settings_allow_screenshots_off_toast">모든 화면에서 스크린샷을 차단했습니다.</string>
     <string name="settings_version_badge">버전 v%1$s (빌드 %2$d)</string>
+
+    <!-- v1.4.3: 그룹에 넣은 메모는 '전체' 목록에서 숨김 · 빈 그룹 안내 -->
+    <string name="group_empty_hint">이 그룹에 메모가 없습니다.</string>
+    <string name="list_root_all_grouped">그룹에 넣은 메모는 ‘전체’에 보이지 않습니다.\n위의 📁 그룹 칩을 눌러 확인하세요.</string>
 </resources>

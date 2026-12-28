@@ -54,6 +54,7 @@ import com.jihoon.safememo.core.PhotoRef
 import com.jihoon.safememo.core.PinHasher
 import com.jihoon.safememo.core.PinKeypad
 import com.jihoon.safememo.core.QuickGroups
+import com.jihoon.safememo.core.MemoCardPrivacy
 import com.jihoon.safememo.core.QuickPickMode
 import com.jihoon.safememo.core.ScreenshotPolicy
 import com.jihoon.safememo.core.TagGroup
@@ -1451,8 +1452,10 @@ class MainActivity : FragmentActivity() {
         }
 
         val q = searchQuery.trim()
-        // 잠긴 메모의 태그는 필터로 드러나지 않는다 — 빠른 확인(10분) 중일 때만 잠긴 메모도 태그·그룹으로 걸린다
-        val filtered = TagGroups.filter(memos, activeTag, activeGroup, q, quickActive)
+        // v1.4.3: 📁 그룹 필터는 잠긴 메모(비밀 메모·개별 비밀번호)도 포함한다 (카드에는 제목·🔒·날짜만 표시).
+        // 검색어가 있으면 그룹에 든 메모까지 전체에서 찾는다. 검색어가 없을 때 기본 '전체' 목록에는
+        // 어느 그룹에도 안 들어간 메모만 보인다 (그룹에 넣은 메모는 그 📁 그룹 안에서만).
+        val filtered = TagGroups.filter(memos, activeTag, activeGroup, q, quickActive, tagGroups)
             .sortedWith(compareByDescending<MemoRecord> { it.pinned }.thenByDescending { it.updatedAt })
 
         // v1.4.0: 선택한 메모 중 지금 목록에 보이지 않는 것은 선택에서 빠진다
@@ -1475,10 +1478,13 @@ class MainActivity : FragmentActivity() {
         updateSelectionBar()
 
         if (filtered.isEmpty()) {
-            val msg = if (memos.isEmpty() && q.isEmpty() && activeTag == null && activeGroup == null) {
-                getString(R.string.list_empty)
-            } else {
-                getString(R.string.list_no_results)
+            val msg = when {
+                memos.isEmpty() && q.isEmpty() && activeTag == null && activeGroup == null -> getString(R.string.list_empty)
+                // v1.4.3: 검색어가 없을 때 그룹에 메모가 진짜 없으면 '검색 결과가 없습니다'가 아니라 그룹 전용 안내
+                q.isEmpty() && activeGroup != null -> getString(R.string.group_empty_hint)
+                // v1.4.3: 모든 메모가 그룹에 들어가 '전체' 목록이 비었을 때
+                q.isEmpty() && activeTag == null && tagGroups.isNotEmpty() -> getString(R.string.list_root_all_grouped)
+                else -> getString(R.string.list_no_results)
             }
             val emptyView = tv(msg, 17f, pal.textSecondary, false, Gravity.CENTER).apply { setLineSpacing(0f, 1.3f) }
             host.addView(emptyView, lpMatch().also { it.topMargin = dp(80) })
@@ -2638,8 +2644,9 @@ class MainActivity : FragmentActivity() {
             card.addView(badge, LinearLayout.LayoutParams(dp(26), dp(26)).also { it.marginEnd = dp(10) })
         }
 
-        // 썸네일: 잠긴 메모(비밀 메모 또는 개별 비밀번호)면 어떤 사진도 목록에 보여 주지 않는다
-        val locked = m.isLocked
+        // 썸네일: 잠긴 메모(비밀 메모 또는 개별 비밀번호)면 어떤 사진도 목록에 보여 주지 않는다 (v1.4.3: 규칙을 core 로 옮겨 단위 테스트로 고정)
+        val cardPrivacy = MemoCardPrivacy.visibilityFor(m)
+        val locked = cardPrivacy.showLockIcon
         if (!locked && m.photos.isNotEmpty()) {
             val iv = ImageView(this).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
@@ -2666,7 +2673,7 @@ class MainActivity : FragmentActivity() {
         if (locked) {
             // 잠긴 메모: 제목 + 자물쇠/열쇠 아이콘만 (개별 비밀번호면 🔑, 비밀 메모만이면 🔒)
             titleRow.addView(
-                tv(if (m.hasIndividualLock) "🔑" else "🔒", 16f, pal.accent).apply {
+                tv(cardPrivacy.lockIcon ?: MemoCardPrivacy.ICON_SECRET, 16f, pal.accent).apply {
                     contentDescription = getString(
                         if (m.hasIndividualLock) R.string.editor_memo_lock_row else R.string.editor_secret_checkbox
                     )
