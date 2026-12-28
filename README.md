@@ -1,13 +1,13 @@
-# 비밀메모 (SecretMemo) v1.4.7
+# 비밀메모 (SecretMemo) v1.5.0
 
 광고·분석·추적 없이 이 휴대폰 안에서만 AES-256-GCM으로 암호화해 저장하는 오프라인 비밀 메모장입니다.
 텍스트 메모 + 사진 첨부 + 사진 설명(캡션)을 지원하고, 메모마다 개별 비밀번호를 걸거나
 4자리 PIN 키패드·지문/얼굴 인식으로 잠금을 풉니다.
 
 - 앱 이름: **비밀메모** (한국어) · **SecretMemo** (English) · **秘密メモ** (日本語)
-- 패키지: `com.jihoon.safememo` · 버전: `1.4.7` (versionCode 12) · minSdk 33 · targetSdk 35
-- 다운로드: [`releases/SecretMemo-v1.4.7.apk`](releases/SecretMemo-v1.4.7.apk) (`5,898,282` bytes · SHA-256 `4abe437eb91bffd0392c4346359858d71285783abeef750713d6a4a6b30e2d3d`)
-- 직접 링크: https://github.com/reachman08/SafeMemo/raw/main/releases/SecretMemo-v1.4.7.apk
+- 패키지: `com.jihoon.safememo` · 버전: `1.5.0` (versionCode 13) · minSdk 33 · targetSdk 35
+- 다운로드: [`releases/SecretMemo-v1.5.0.apk`](releases/SecretMemo-v1.5.0.apk) (`72,830,861` bytes · SHA-256 `f3d15ccda10afc91853ed58283a9eacb38fd4d6e0efb6d4578e8d35d89f9ecc1`)
+- 직접 링크: https://github.com/reachman08/SafeMemo/raw/main/releases/SecretMemo-v1.5.0.apk
 - 업데이트 정보: [`releases/update.json`](releases/update.json)
 - 제목 아이콘 목록(GitHub에서 추가): [`releases/icons.json`](releases/icons.json)
 - 앱 아이콘: 노트 + 펜 + 자물쇠/열쇠 (`mipmap-anydpi-v26` 적응형 + `mipmap-*` PNG)
@@ -28,6 +28,19 @@
 > 암호화된 메모가 그대로 유지됩니다.
 
 ## 주요 기능
+
+- 🌐 **언어 전환 시 온디바이스 자동 번역** (v1.5.0) — 사용자 요청: "그리고 언어를 전환하면 제목 과 내용이 전환한 언어로 변환 되게 (한국에서 일본어, 한국에서 영어) 등등" · 선택: "온디바이스 언어 전환 시 번역 표시 (원본 복구 가능, 잠긴 메모 제외)"
+  - **설정 → 화면 → 언어**에서 한국어 ↔ 日本語 ↔ English 로 바꾸면, 잠기지 않은 메모의 **제목과 내용**이 바뀐 언어로 번역되어 목록 카드와 메모 화면에 바로 보입니다
+  - **Google ML Kit 온디바이스(오프라인) 번역** (`com.google.mlkit:translate:17.0.3`) — 번역은 휴대폰 안에서만 실행되며 **메모 내용은 어떤 클라우드·서버로도 전송되지 않습니다**. 네트워크는 처음 한 번 번역 언어 모델 파일을 내려받을 때만 사용합니다(이때도 메모 내용은 전송하지 않음)
+  - 모델을 내려받는 동안에는 목록·설정에 `🌐 번역 언어 모델을 내려받는 중…` / `🌐 메모를 번역하는 중…` 한 줄 상태가 표시되고, 인터넷이 없으면 `🌐 번역 모델을 내려받지 못했습니다 · 눌러서 다시 시도`를 눌러 다시 시도합니다
+  - **원본은 항상 그대로 보관** — 번역은 화면 표시용일 뿐 `vault/memos/*`의 암호화된 원본과 `.safememo` 백업을 바꾸지 않습니다. 메모를 열면 상단 막대 바로 아래에 **`번역 표시 중 (원본 보존)`** 배너와 왼쪽 정렬 **`원본 보기` / `번역 보기`** 알약 토글이 보입니다
+  - 번역 보기의 제목·본문 입력칸은 읽기 전용이며, **저장해도 항상 원본 글이 저장**됩니다. `원본 보기`를 누르면 즉시 편집 가능한 원래 글로 돌아가고, `번역 보기`로 다시 볼 수 있습니다. 원본을 고쳐 저장하면 새 내용으로 다시 번역됩니다(고친 뒤에는 `수정한 내용은 저장한 뒤 번역해서 볼 수 있습니다`)
+  - **목록 카드·그룹 폴더**: 번역된 제목·본문 미리보기와 작은 **`🌐 번역`** 배지가 보입니다(잠기지 않은 메모만). 번역이 끝나는 대로 조용히 갱신됩니다
+  - **잠긴·비밀 메모(🔒 비밀 메모 · 🔑 개별 비밀번호)는 번역에서 완전히 제외** — `TranslationPolicy.shouldAutoTranslate` 와 `OnDeviceTranslatorManager`(requestMemo/cached)에서 이중으로 막아 번역하지도, 캐시에 남기지도, 목록 미리보기에 드러내지도 않습니다. 잠금 상태에서 번역 배너도 보이지 않습니다
+  - **번역 캐시는 메모리에서만** — 디스크에 평문 번역을 쓰지 않으며 앱을 잠그면(`지금 잠그기`·자동 잠금) 즉시 지워집니다. 키는 `memoId + updatedAt + 대상 언어`라서 메모를 고치거나 언어를 바꾸면 옛 번역은 자동으로 무효가 됩니다
+  - **설정 토글 `언어 전환 시 메모 자동 번역 (온디바이스)`** (기본 켜짐) + `휴대폰 안에서만 번역 · 잠긴 메모 제외 · 원본 보존` 안내와 오프라인·모델 다운로드 설명. 끄면 원본만 표시하고 캐시를 비웁니다
+  - **안전한 글만 번역** — 숫자만·전화번호·날짜·URL/이메일만·비밀번호/ID처럼 보이는 한 덩어리(`P@ssw0rd!`, `abc12345`, `Seoul2026`)는 건너뜁니다. 긴 본문은 1800자 이하 조각으로 나눠 번역(서로게이트 쌍 보존)
+  - core `TranslationPolicy`(언어 감지 KO/JA/EN·`targetLangForApp`·`shouldAutoTranslate`·`cacheKey`·`chunkText`) + `OnDeviceTranslatorManager`(ML Kit `TranslateLanguage`·`DownloadConditions`·메모리 캐시·실패 재시도·상태 알림) + `TranslationPolicyTest` 26개
 
 - 🗑 **목록에서 여러 메모 한 번에 삭제** (v1.4.7) — 사용자 요청: "그리고 전체 목록에서도 삭제 할 수 있게 만들어 항상 편의성을  생각해"
   - **길게 눌러 고른 상태에서 왼쪽 아래 선택 막대의 빨간 전체 너비 `🗑 삭제` 버튼** — `전체`·`#태그` 필터·검색·📁 그룹 폴더 모두에서 똑같이 동작합니다
@@ -185,10 +198,13 @@
 
 | 권한 | 용도 |
 |---|---|
-| `android.permission.INTERNET` | **오직** 설정 화면에서 사용자가 직접 누르는 "GitHub 업데이트 확인"(`releases/update.json` 조회)과 업데이트 APK 다운로드에만 사용. 앱 시작 시 자동 네트워크 접속 없음. 메모·태그·PIN·사진은 어디에도 전송하지 않음. 광고·분석·추적 SDK 없음 |
+| `android.permission.INTERNET` | ① 설정 화면에서 사용자가 직접 누르는 "GitHub 업데이트 확인"(`releases/update.json` 조회)과 업데이트 APK 다운로드 ② v1.5.0 온디바이스 번역 언어 모델 파일의 최초 1회 다운로드. **메모 글은 어디에도 전송하지 않음**. 광고·추적 SDK 없음 |
+| `android.permission.ACCESS_NETWORK_STATE` | (v1.5.0 `com.google.mlkit:translate` 가 선언) 번역 모델 다운로드 전 네트워크 상태 확인용 |
 | `android.permission.REQUEST_INSTALL_PACKAGES` | 내려받은 업데이트 APK를 시스템 설치기로 넘기는 용도 |
 | `android.permission.USE_BIOMETRIC` | (AndroidX Biometric 라이브러리가 선언) 지문/얼굴 인식 잠금 해제 |
 | `android.permission.USE_FINGERPRINT` | (AndroidX Biometric 라이브러리가 선언) 구형 지문 API 호환용 |
+
+v1.5.0에서 ML Kit 번역이 추가되며 병합된 AndroidManifest 에 `ACCESS_NETWORK_STATE`(ML Kit translate), 서명 전용 `com.jihoon.safememo.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`(androidx.core), `MlKitInitProvider`/`MlKitComponentDiscoveryService`, Google Datatransport(원격 측정 전송) 컴포넌트가 함께 들어옵니다. **메모·사진·PIN·번역문은 ML Kit 및 어떤 서버로도 전달되지 않습니다** — ML Kit 온디바이스 번역은 입력 글을 기기 안에서 처리하며, SDK 내부의 텔레메트리에는 메모 내용이 포함되지 않습니다.
 
 저장소·사진·연락처 권한은 요청하지 않습니다. 사진은 시스템 포토 피커, 백업은 SAF 파일 창, 공유는 `FileProvider`로만 다룹니다.
 `android:allowBackup="false"` + `data_extraction_rules`로 체계적으로 클라우드 백업/기기 이전에서 제외합니다.
@@ -196,6 +212,7 @@
 ## 보안 구조
 
 - **마스터 키**: Android Keystore `safememo_master_key_v1` (AES-256-GCM, 랜덤 IV 필수). 키는 휴대폰 밖으로 나가지 않음
+- **온디바이스 번역 캐시**(v1.5.0): `OnDeviceTranslatorManager` 메모리 캐시에만 존재(디스크·백업에 쓰지 않음). 잠긴·비밀 메모(`isLocked`)는 `requestMemo`/`cached` 에서 무조건 null. 앱을 잠그면(`lockNow`) `clearCache()` 로 즉시 지움. 번역 결과는 원본 `MemoRecord`를 절대 수정하지 않음
 - **메모 파일**: `files/vault/memos/<id>.enc` — 메모 직렬화(제목·본문·태그·고정·비밀 메모·만든 시각·저장 시각·사진 메타 `{id, fileName, caption}` + v1.1.0 잠금 메타 `lockSalt·lockHash·lockIterations·lockHint` + v1.2.0 형식 `lockDigits` + v1.4.7 제목 아이콘 `icon`)을 AES-256-GCM 암호화. AAD=`memo:<id>`
   - 형식 매직: v1.4.7 메모 파일 `SMEMO4` · 백업 `SMEMOAR5`(잠금 형식 뒤에 정리된 아이콘 문자열 추가) — v1.3.0~v1.4.6 백업 `SMEMOAR4`(사진 목록 뒤 카테고리 그룹) · v1.2.0 `SMEMO3` / `SMEMOAR3` · v1.1.0 `SMEMO2` / `SMEMOAR2` · v1.0.0 `SMEMO1` / `SMEMOAR1`도 그대로 읽음(옛 파일의 아이콘은 `""`, 형식은 '모름', 그룹은 빈 목록으로 채움)
 - **카테고리 그룹 파일**(v1.3.0+): `files/vault/tag_groups.enc` — `TAGGRP1` 직렬화(그룹 `{id, name, tags[]}`)를 AES-256-GCM 암호화. AAD=`tag_groups`. 그룹 이름·카테고리 이름도 암호문으로만 저장
@@ -230,7 +247,7 @@ export GRADLE_USER_HOME=/workspace/.toolchain/gradle-home
 /workspace/.toolchain/gradle-8.10.2/bin/gradle testDebugUnitTest assembleDebug lintDebug
 ```
 
-- 단위 테스트 **273개** (JVM): AES-256-GCM 왕복/잘못된 키/변조·IV·태그·AAD 거부, PIN 해시/검증,
+- 단위 테스트 **299개** (JVM): AES-256-GCM 왕복/잘못된 키/변조·IV·태그·AAD 거부, PIN 해시/검증,
   백업 비밀번호 아카이브 왕복/변조 거부, 메모·사진 설명(캡션)·비밀 메모·시각 직렬화 왕복, 업데이트 URL 검증,
   v1.1.0 개별 메모 잠금(해시/검증/힌트 정규화·salt), 10분 빠른 확인 세션 만료/남은 분,
   v1.2.0 4자리 자동 제출 키패드 상태 머신(4번째 숫자 자동 제출·검증 중 입력 무시·틀림 후 초기화 재입력·입력→확인 흐름·
@@ -252,11 +269,16 @@ export GRADLE_USER_HOME=/workspace/.toolchain/gradle-home
   v1.4.6 항상 보이는 '↑ 맨 위' 버튼(`shouldShowTopButton(inEditor)`: 편집기 안이면 스크롤 위치와 상관없이 항상 true·편집기 밖 false, `shouldScrollOnTopButton()` 항상 true — 240dp 문턱 상수와 함수 제거),
   v1.4.7 목록 선택 삭제(`MemoDelete.plan`: 1개·여러 개 삭제·남는 메모 순서·인스턴스 보존, 비밀 메모·개별 비밀번호 잠금 개수만 세기, 모르는/오래된 ID 무시, 빈 선택·빈 목록, 지울 메모의 사진 ID만 중복 없이, 중복 선택/중복 메모 1회 처리),
   제목 아이콘(`MemoIcons`: 기본 32개 비어 있지 않고 유일·모두 유효, 메일·인터넷·비밀번호·은행·쇼핑·업무·여행·건강·집 포함, sanitize가 제어문자·줄바꿈·공백·양방향/제로폭 제거·8코드포인트 제한·서로게이트 안전·변형 선택자 보존, `SMEMO4` 메모·`SMEMOAR5` 백업 왕복, 잠금 필드·사진·그룹 보존, 저장 시 위험 아이콘 정리, 옛 `SMEMO3` 메모·`SMEMOAR4` 백업은 아이콘 `""`로 읽고 그룹·잠금 정보 유지),
-  GitHub 아이콘 목록(`RemoteIcons`: 정상 JSON·`\uXXXX` 이스케이프 파싱, 빈 배열, 잘못된 항목·중복 거부, 망가진 JSON(제어문자·잘못된 이스케이프·짧은 `\u`·끝 쉼표·배열 아님·큰 파일) null, 내장 먼저 병합·전체 200개 제한, `countNew`, `encode`→`parse` 왕복과 특수문자 이스케이프, 저장소 `releases/icons.json` 검증, `UpdateSecurity.isAllowedIconsUrl` — 고정 HTTPS 주소만 허용)
-- 소스: `app/src/main/java/com/jihoon/safememo/` (UI·저장소·업데이트·`PinKeypadScreen.kt`), `.../core/` (순수 Kotlin 암호화/백업/잠금·키패드·빠른 묶기·스크린샷 정책 로직)
-- 문자열 리소스: `values`(한국어 기본) · `values-ko` · `values-en` · `values-ja` — 키 321개 동일 (v1.4.7은 삭제 8개·아이콘 3개·GitHub 아이콘 새로고침 4개 추가, `settings_update_note` 갱신)
+  GitHub 아이콘 목록(`RemoteIcons`: 정상 JSON·`\uXXXX` 이스케이프 파싱, 빈 배열, 잘못된 항목·중복 거부, 망가진 JSON(제어문자·잘못된 이스케이프·짧은 `\u`·끝 쉼표·배열 아님·큰 파일) null, 내장 먼저 병합·전체 200개 제한, `countNew`, `encode`→`parse` 왕복과 특수문자 이스케이프, 저장소 `releases/icons.json` 검증, `UpdateSecurity.isAllowedIconsUrl` — 고정 HTTPS 주소만 허용),
+  v1.5.0 온디바이스 번역(`TranslationPolicy`: KO/JA/EN 감지·가나/한자·섞인 글, 숫자만·전화번호·URL/이메일만·비밀번호/ID 토큰 제외, `targetLangForApp` 시스템 로케일 매핑·미지원 언어는 영어, `shouldAutoTranslate` 기능 꺼짐·비밀 메모·개별 잠금·같은 언어·번역 불가 글 제외, 제목/본문이 서로 다른 언어일 때 필드별 판단, `cacheKey` 메모 수정·언어 변경 시 무효·대소문자/지역 태그 정규화, `chunkText` 최대 길이·줄바꿈·문장 경계·서로게이트 보존),
+- 소스: `app/src/main/java/com/jihoon/safememo/` (UI·저장소·업데이트·`PinKeypadScreen.kt`·`OnDeviceTranslatorManager.kt`), `.../core/` (순수 Kotlin 암호화/백업/잠금·키패드·빠른 묶기·스크린샷 정책·번역 정책 로직)
+- 문자열 리소스: `values`(한국어 기본) · `values-ko` · `values-en` · `values-ja` — 키 340개 동일 (v1.5.0은 번역 관련 19개 추가, `settings_about_privacy` 갱신)
+- APK 크기: v1.4.7 5,898,282 bytes → **v1.5.0 72,830,861 bytes** — `com.google.mlkit:translate:17.0.3` 의 온디바이스 번역 네이티브 라이브러리(`libtranslate_jni.so`, arm64-v8a 16.4MB·armeabi-v7a 11.6MB·x86 17.3MB·x86_64 17.4MB, 압축 없이 저장)와 의존성 라이브러리 때문이며 예상된 증가입니다. 빌드 환경 메모리(4GB) 때문에 `lintDebug` 는 `clean testDebugUnitTest assembleDebug` 와 별도 실행했습니다(둘 다 성공, lint 0 errors·80 warnings — 기존 유형 + `translateSwitch` Switch 경고 1개).
 
 ## 이번 빌드에서 실기기로 아직 확인하지 못한 부분
+
+- Galaxy S25 Ultra에서 v1.5.0 온디바이스 번역의 실제 모습: 설정 → 화면의 `언어 전환 시 메모 자동 번역 (온디바이스)` 스위치와 안내 문구, 언어를 한국어↔日本語↔English로 바꿨을 때의 첫 모델 다운로드 진행 한 줄·실패 시 재시도 탭, 목록 카드의 번역 제목·미리보기·`🌐 번역` 배지, 편집기 상단 `번역 표시 중 (원본 보존)` 배너와 `원본 보기`/`번역 보기` 전환·읽기 전용 입력칸·저장 시 원본 보존, 잠긴·비밀 메모가 번역되지 않고 🔒/🔑 마스킹이 유지되는지
+- 실제 기기에서 ML Kit 번역 언어 모델 다운로드(인터넷 필요)와 오프라인 번역 품질, 그리고 앱 잠금 뒤 번역 캐시가 비워지는지
 
 - Galaxy S25 Ultra에서 v1.2.0 키패드 화면의 실제 레이아웃(점 크기·간격, 키 높이, 다크 모드 색), 점 흔들림 애니메이션·진동
 - Galaxy S25 Ultra에서의 실제 지문/얼굴 인식 프롬프트 동작
@@ -274,6 +296,12 @@ export GRADLE_USER_HOME=/workspace/.toolchain/gradle-home
 - Galaxy S25 Ultra에서 v1.4.7 기능의 실제 모습: ① 선택 막대의 빨간 `🗑 삭제` 버튼이 좁은 화면에서 잘리지 않는지·확인 창 개수/잠긴 메모 문구·삭제 뒤 목록과 그룹 개수 갱신·`메모 N개 삭제됨` 토스트·카테고리 칩 선택 중에는 보이지 않는지 ② 편집기 제목 왼쪽 44×44 아이콘 칩과 4열 아이콘 선택 창(32개+`없음`+`↻`)·목록 카드/그룹 폴더/그룹에 추가 체크리스트의 제목 옆 아이콘(잠긴 메모 포함) ③ `GitHub 업데이트 확인`의 아이콘 새로고침 문구와 아이콘 선택 창 `↻` 동작(실제 GitHub `releases/icons.json` 내려받기)
 
 ## 버전 기록
+
+- **v1.5.0** (versionCode 13) — 사용자 요청: "그리고 언어를 전환하면 제목 과 내용이 전환한 언어로 변환 되게 (한국에서 일본어, 한국에서 영어) 등등" · 선택: "온디바이스 언어 전환 시 번역 표시 (원본 복구 가능, 잠긴 메모 제외)".
+  **언어 전환 시 자동 번역**: 설정 → 화면 → 언어로 한국어↔日本語↔English를 바꾸면 잠기지 않은 메모의 제목·내용을 Google ML Kit 온디바이스(오프라인) 번역으로 휴대폰 안에서만 번역해 목록 카드(작은 `🌐 번역` 배지)와 메모 화면에 보여 줍니다. 메모 글은 어떤 클라우드·서버로도 전송하지 않으며, 처음 한 번 번역 언어 모델 파일만 내려받습니다(진행·실패 한 줄 상태, 탭으로 재시도).
+  **원본 보존**: 편집기 상단 막대 아래 `번역 표시 중 (원본 보존)` 배너와 왼쪽 `원본 보기`/`번역 보기` 알약 토글. 번역 보기는 읽기 전용이고 저장은 항상 원본 글을 저장, `원본 보기`에서 바로 편집하고, 원본을 고치면 저장 후 다시 번역합니다.
+  **잠긴 메모 제외**: 비밀 메모(🔒)·개별 비밀번호 메모(🔑)는 번역·캐시·미리보기에서 완전히 제외하며, 번역 캐시는 메모리에서만 유지되고 앱 잠금 시 즉시 삭제됩니다. 설정 토글 `언어 전환 시 메모 자동 번역 (온디바이스)`(기본 켜짐) 추가.
+  core `TranslationPolicy`(언어 감지·`shouldAutoTranslate`·`cacheKey`·`chunkText`) + `OnDeviceTranslatorManager`(ML Kit translate 17.0.3, 다운로드 조건·메모리 캐시·상태 알림·재시도) 추가, `TranslationPolicyTest` 26개 추가(총 299개 통과), lint 0 errors, 문자열 19개 추가·1개 갱신(4개 파일 동일 키 340개). APK가 5.9MB → 72.8MB로 커졌습니다(ML Kit 온디바이스 번역 네이티브 라이브러리 4개 ABI 포함 — 예상된 증가). 같은 키스토어로 서명해 덮어쓰기 업데이트 시 메모·사진·PIN·아이콘·키패드·그룹 유지, 새 권한은 `ACCESS_NETWORK_STATE`(ML Kit)뿐.
 
 - **v1.4.7** (versionCode 12) — 사용자 요청 3건을 한 번에: ① "그리고 전체 목록에서도 삭제 할 수 있게 만들어 항상 편의성을  생각해" ② "그리고 여러가지 아이콘을 제목옆에 넣을 수 있게 e-mail, internet, 등등" ③ "Github에서 업데이트 할 때 추가할 수 있게 해주면".
   **목록 일괄 삭제**: 메모 카드를 길게 눌러 고른 상태(SELECT_MEMOS)에서 왼쪽 아래 선택 막대의 빨간 `🗑 삭제`(1개부터 활성화, 카테고리 칩 선택 중에는 숨김) → `선택한 메모 N개를 삭제할까요?` + 잠긴 메모가 있으면 `잠긴 메모 M개 포함`만 보여 주는 확인 창 → 빨간 `삭제` 한 번으로 메모와 첨부 암호화 사진을 기존 저장소 삭제 경로로 지우고 목록·그룹 개수를 바로 갱신, `메모 N개 삭제됨` 토스트. 고르지 않은 메모·태그 그룹은 그대로.

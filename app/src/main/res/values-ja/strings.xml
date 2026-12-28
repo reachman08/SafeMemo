@@ -121,7 +121,7 @@
     <string name="settings_check_update">GitHubでアップデートを確認</string>
     <string name="settings_update_note">アップデートはこのボタンを押したときだけGitHubに接続して確認します。同じボタンでタイトル横のアイコン一覧も更新します。メモ・PIN・写真は送信しません。</string>
     <string name="settings_section_about">アプリ情報</string>
-    <string name="settings_about_privacy">広告・分析・追跡はありません。メモ・タグ・写真・PINは端末の外に送信されません。インターネット権限は、この画面で手動で押す「GitHubでアップデートを確認」とAPKのダウンロードにのみ使用します。</string>
+    <string name="settings_about_privacy">広告・追跡はありません。メモ・タグ・写真・PINは端末の外に送信されません。インターネットは、この画面で手動で押す「GitHubでアップデートを確認」・APKのダウンロードと、オンデバイス翻訳用の言語モデルの初回ダウンロードにのみ使用します。翻訳はスマホ内で実行され、メモ内容は送信されません。</string>
     <string name="settings_about_encryption">メモ・写真：AES-256-GCM（Android Keystore鍵）・PIN：PBKDF2-HMAC-SHA256ハッシュ・バックアップ：AES-256-GCM（バックアップパスワード）</string>
     <string name="settings_about_version">秘密メモ v%1$s（ビルド %2$d）</string>
     <string name="settings_about_secure">スクリーンショットは「設定 → セキュリティ → スクリーンショットを許可」で切り替えます（既定でオン — 通常の一覧・メモ・設定画面で許可）。PINキーパッド・秘密メモ画面は常に保護されます（FLAG_SECURE）。</string>
@@ -335,4 +335,24 @@
     <string name="icons_refreshed_new">アイコン%1$d個 · 新しいアイコン%2$d個を追加</string>
     <string name="icons_refreshed_up_to_date">アイコン%1$d個 · 最新です</string>
     <string name="icons_refresh_failed">アイコン一覧を取得できませんでした: %1$s</string>
+    <!-- v1.5.0: オンデバイス翻訳（言語切り替えでタイトル・本文を翻訳 · 原文保持 · ロック済みメモ除外） -->
+    <string name="settings_auto_translate">言語を切り替えたときにメモを自動翻訳（オンデバイス）</string>
+    <string name="settings_auto_translate_desc">このスマホ内だけで翻訳 · ロック済みメモは除外 · 原文は保持</string>
+    <string name="settings_auto_translate_note">翻訳はスマホ内でオフライン実行され、メモの内容はどこにも送信されません。翻訳用の言語モデルのみ最初に一度ダウンロードします（その際もメモ内容は送信しません）。ロック済み・秘密メモは翻訳せず、原文は常にそのまま保存されます。</string>
+    <string name="settings_auto_translate_on_toast">言語切り替え時の自動翻訳をオンにしました</string>
+    <string name="settings_auto_translate_off_toast">自動翻訳をオフにしました。原文のみ表示します。</string>
+    <string name="settings_language_switched_translating">言語を切り替えました。メモをスマホ内で翻訳します（初回のみ言語モデルをダウンロードします）</string>
+    <string name="translate_badge">🌐 翻訳</string>
+    <string name="translate_banner_viewing">翻訳を表示中（原文は保持）</string>
+    <string name="translate_banner_original">原文を表示中</string>
+    <string name="translate_banner_pending">🌐 翻訳の準備中…</string>
+    <string name="translate_banner_pending_download">🌐 翻訳用言語モデルをダウンロード中…</string>
+    <string name="translate_banner_failed">🌐 翻訳できませんでした（通信環境を確認）</string>
+    <string name="translate_toggle_view_original">原文を見る</string>
+    <string name="translate_toggle_view_translation">翻訳を見る</string>
+    <string name="translate_toggle_retry">再試行</string>
+    <string name="translate_save_first_toast">編集内容は保存してから翻訳を表示できます</string>
+    <string name="translate_status_downloading">🌐 翻訳用言語モデルをダウンロード中…（初回のみ · メモ内容は送信されません）</string>
+    <string name="translate_status_working">🌐 メモを翻訳中…（残り%1$d件）</string>
+    <string name="translate_status_download_failed">🌐 翻訳モデルをダウンロードできませんでした · タップして再試行</string>
 </resources>

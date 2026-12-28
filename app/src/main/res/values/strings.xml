@@ -121,7 +121,7 @@
     <string name="settings_check_update">GitHub 업데이트 확인</string>
     <string name="settings_update_note">업데이트는 이 버튼을 눌렀을 때만 GitHub에 접속해 확인합니다. 같은 버튼으로 제목 옆 아이콘 목록도 새로 고칩니다. 메모·PIN·사진은 전송하지 않습니다.</string>
     <string name="settings_section_about">앱 정보</string>
-    <string name="settings_about_privacy">광고·분석·추적이 없습니다. 메모, 태그, 사진, PIN은 기기 밖으로 전송되지 않습니다. 인터넷 권한은 이 화면에서 직접 누르는 \'GitHub 업데이트 확인\'과 APK 내려받기에만 사용합니다.</string>
+    <string name="settings_about_privacy">광고·추적이 없습니다. 메모, 태그, 사진, PIN은 기기 밖으로 전송되지 않습니다. 인터넷은 이 화면에서 직접 누르는 \'GitHub 업데이트 확인\'·APK 내려받기와, 온디바이스 번역 언어 모델을 처음 한 번 내려받을 때만 사용합니다. 번역은 휴대폰 안에서 실행되며 메모 내용은 전송하지 않습니다.</string>
     <string name="settings_about_encryption">메모·사진: AES-256-GCM (Android Keystore 키) · PIN: PBKDF2-HMAC-SHA256 해시 · 백업: AES-256-GCM (백업 비밀번호)</string>
     <string name="settings_about_version">비밀메모 v%1$s (빌드 %2$d)</string>
     <string name="settings_about_secure">화면 캡처는 설정 → 보안 → 스크린샷 허용으로 조절합니다(기본 켜짐 — 일반 목록·메모·설정 화면 허용). PIN 키패드·비밀 메모 화면은 항상 보호됩니다(FLAG_SECURE).</string>
@@ -335,4 +335,24 @@
     <string name="icons_refreshed_new">아이콘 %1$d개 · 새 아이콘 %2$d개 추가됨</string>
     <string name="icons_refreshed_up_to_date">아이콘 %1$d개 최신 상태</string>
     <string name="icons_refresh_failed">아이콘 목록을 불러오지 못했습니다: %1$s</string>
+    <!-- v1.5.0: 온디바이스 번역 (언어 전환 시 제목·본문 번역 · 원본 보존 · 잠긴 메모 제외) -->
+    <string name="settings_auto_translate">언어 전환 시 메모 자동 번역 (온디바이스)</string>
+    <string name="settings_auto_translate_desc">휴대폰 안에서만 번역 · 잠긴 메모 제외 · 원본 보존</string>
+    <string name="settings_auto_translate_note">번역은 휴대폰 안에서 오프라인으로 실행되며 메모 내용은 어디에도 전송하지 않습니다. 처음 한 번만 번역 언어 모델을 내려받습니다(그때도 메모 내용은 전송하지 않음). 잠긴·비밀 메모는 번역하지 않고, 원본은 항상 그대로 보관됩니다.</string>
+    <string name="settings_auto_translate_on_toast">언어 전환 시 자동 번역을 켰습니다</string>
+    <string name="settings_auto_translate_off_toast">자동 번역을 껐습니다. 원본만 표시합니다.</string>
+    <string name="settings_language_switched_translating">언어를 바꿨습니다. 메모를 휴대폰 안에서 번역합니다 (처음 한 번 언어 모델을 내려받습니다)</string>
+    <string name="translate_badge">🌐 번역</string>
+    <string name="translate_banner_viewing">번역 표시 중 (원본 보존)</string>
+    <string name="translate_banner_original">원본 보기 중</string>
+    <string name="translate_banner_pending">🌐 번역 준비 중…</string>
+    <string name="translate_banner_pending_download">🌐 번역 언어 모델 내려받는 중…</string>
+    <string name="translate_banner_failed">🌐 번역하지 못했습니다 (인터넷 연결 확인)</string>
+    <string name="translate_toggle_view_original">원본 보기</string>
+    <string name="translate_toggle_view_translation">번역 보기</string>
+    <string name="translate_toggle_retry">다시 시도</string>
+    <string name="translate_save_first_toast">수정한 내용은 저장한 뒤 번역해서 볼 수 있습니다</string>
+    <string name="translate_status_downloading">🌐 번역 언어 모델을 내려받는 중… (처음 한 번만 · 메모 내용은 전송되지 않습니다)</string>
+    <string name="translate_status_working">🌐 메모를 번역하는 중… (남은 메모 %1$d개)</string>
+    <string name="translate_status_download_failed">🌐 번역 모델을 내려받지 못했습니다 · 눌러서 다시 시도</string>
 </resources>

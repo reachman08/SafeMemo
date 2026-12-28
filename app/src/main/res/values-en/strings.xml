@@ -121,7 +121,7 @@
     <string name="settings_check_update">Check GitHub for updates</string>
     <string name="settings_update_note">Updates are checked on GitHub only when you tap this button. The same button also refreshes the title icon list. No memos, PIN, or photos are ever sent.</string>
     <string name="settings_section_about">About</string>
-    <string name="settings_about_privacy">No ads, analytics, or tracking. Memos, tags, photos, and PIN never leave your phone. The INTERNET permission is used only for the manual \"Check GitHub for updates\" button on this screen and downloading the APK.</string>
+    <string name="settings_about_privacy">No ads or tracking. Memos, tags, photos and PIN never leave your phone. Internet is used only for the manual \"Check GitHub for updates\" button and APK download on this screen, plus the one-time download of on-device translation language models. Translation runs inside the phone and never sends memo text.</string>
     <string name="settings_about_encryption">Memos &amp; photos: AES-256-GCM (Android Keystore key) · PIN: PBKDF2-HMAC-SHA256 hash · Backup: AES-256-GCM (backup password)</string>
     <string name="settings_about_version">SecretMemo v%1$s (build %2$d)</string>
     <string name="settings_about_secure">Screenshots follow Settings → Security → Allow screenshots (on by default for normal list, memo and settings screens). PIN keypad and secret memo screens stay protected (FLAG_SECURE).</string>
@@ -335,4 +335,24 @@
     <string name="icons_refreshed_new">Icons: %1$d · %2$d new icons added</string>
     <string name="icons_refreshed_up_to_date">Icons: %1$d · up to date</string>
     <string name="icons_refresh_failed">Could not load the icon list: %1$s</string>
+    <!-- v1.5.0: on-device translation (translate title & body on language switch · originals kept · locked memos excluded) -->
+    <string name="settings_auto_translate">Auto-translate memos on language switch (on-device)</string>
+    <string name="settings_auto_translate_desc">Only inside this phone · locked memos excluded · originals kept</string>
+    <string name="settings_auto_translate_note">Translation runs offline inside your phone and never sends memo text anywhere. Only the translation language model is downloaded once (no memo text is sent then either). Locked and secret memos are never translated, and originals are always preserved.</string>
+    <string name="settings_auto_translate_on_toast">Auto-translate on language switch is on</string>
+    <string name="settings_auto_translate_off_toast">Auto-translate is off. Showing originals only.</string>
+    <string name="settings_language_switched_translating">Language changed. Translating memos on-device (the language model downloads once the first time).</string>
+    <string name="translate_badge">🌐 Translated</string>
+    <string name="translate_banner_viewing">Showing translation (original kept)</string>
+    <string name="translate_banner_original">Showing original</string>
+    <string name="translate_banner_pending">🌐 Preparing translation…</string>
+    <string name="translate_banner_pending_download">🌐 Downloading translation model…</string>
+    <string name="translate_banner_failed">🌐 Could not translate (check connection)</string>
+    <string name="translate_toggle_view_original">View original</string>
+    <string name="translate_toggle_view_translation">View translation</string>
+    <string name="translate_toggle_retry">Retry</string>
+    <string name="translate_save_first_toast">Save your edits first, then you can view the translation</string>
+    <string name="translate_status_downloading">🌐 Downloading translation language model… (one time · no memo text is sent)</string>
+    <string name="translate_status_working">🌐 Translating memos… (remaining: %1$d)</string>
+    <string name="translate_status_download_failed">🌐 Could not download the translation model · tap to retry</string>
 </resources>

@@ -85,6 +85,17 @@ class AppPrefs(context: Context) {
             sp.edit().putString(KEY_REMOTE_ICONS, value).apply()
         }
 
+    /**
+     * v1.5.0: 언어를 바꾸면 메모 제목·본문을 온디바이스(오프라인)로 번역해서 보여 줄지.
+     * 사용자가 언어 전환 시 번역을 명시적으로 골랐으므로 기본값은 true.
+     * 잠긴·비밀 메모는 이 값과 상관없이 절대 번역하지 않고, 원본은 항상 그대로 보관된다.
+     */
+    var autoTranslate: Boolean
+        get() = sp.getBoolean(KEY_AUTO_TRANSLATE, true)
+        set(value) {
+            sp.edit().putBoolean(KEY_AUTO_TRANSLATE, value).apply()
+        }
+
     companion object {
         const val PREF_FILE = "safememo_prefs"
         const val KEY_PIN = "pin_hash"
@@ -97,5 +108,6 @@ class AppPrefs(context: Context) {
         const val KEY_AUTO_BIO_LOCKED = "auto_biometric_locked_memo"
         const val KEY_ALLOW_SCREENSHOTS = "allow_screenshots"
         const val KEY_REMOTE_ICONS = "remote_icons_json"
+        const val KEY_AUTO_TRANSLATE = "auto_translate_on_language_switch"
     }
 }

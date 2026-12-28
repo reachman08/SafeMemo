@@ -1,5 +1,6 @@
 package com.jihoon.safememo
 
+import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.app.LocaleManager
 import android.content.ClipData
@@ -65,6 +66,7 @@ import com.jihoon.safememo.core.ScreenshotPolicy
 import com.jihoon.safememo.core.ScrollToTopPolicy
 import com.jihoon.safememo.core.TagGroup
 import com.jihoon.safememo.core.TagGroups
+import com.jihoon.safememo.core.TranslationPolicy
 import com.jihoon.safememo.core.UpdateSecurity
 import com.jihoon.safememo.core.WrongBackupPasswordException
 import java.io.ByteArrayOutputStream
@@ -121,6 +123,8 @@ class MainActivity : FragmentActivity() {
             var skipAutoLock = 0
             /** v1.1.0 빠른 확인(10분) 만료 시각 (절대 ms). 0 이면 비활성 — 메모리에만 유지된다 */
             var quickUnlockedUntilMs = 0L
+            /** v1.5.0: 방금 언어를 바꿔 다시 만들어진 화면인가 (번역 안내 토스트 1번) */
+            var justSwitchedLanguage = false
         }
 
         /** 무거운 암호화/파일 작업용 공용 워커 스레드 하나 (앱 전체 공유) */
@@ -261,6 +265,31 @@ class MainActivity : FragmentActivity() {
     private var iconsRefreshInProgress = false
     private var onReturnFromInstallSettings: (() -> Unit)? = null
 
+    // v1.5.0: 온디바이스 번역 — 잠긴 메모 제외, 원본은 항상 그대로, 번역은 메모리 캐시에만
+    private lateinit var translator: OnDeviceTranslatorManager
+    private var editorTranslation: OnDeviceTranslatorManager.TranslatedMemo? = null
+    private var editorShowingTranslation = false
+    private var editorTranslationEligible = false
+    private var editorTranslationKey: String? = null
+    private var editorOriginalTitle: String = ""
+    private var editorOriginalBody: String = ""
+    private var editorBannerRow: LinearLayout? = null
+    private var editorBannerLabel: TextView? = null
+    private var editorTogglePill: TextView? = null
+    private var programmaticEditorSet = false
+    private var listTranslationStatus: TextView? = null
+    private var settingsTranslationStatus: TextView? = null
+    private val translationRefreshRunnable = object : Runnable {
+        override fun run() {
+            if (!Session.unlocked) return
+            when (currentScreen) {
+                SCREEN_LIST -> refreshList()
+                SCREEN_SETTINGS -> renderTranslationStatus()
+                SCREEN_EDITOR -> onEditorTranslationReady()
+            }
+        }
+    }
+
     // 다이얼로그/진행 표시
     private val shownDialogs = mutableListOf<AlertDialog>()
     private var progressDialog: AlertDialog? = null
@@ -296,6 +325,10 @@ class MainActivity : FragmentActivity() {
 
         pal = paletteFor(prefs.darkTheme)
         vault = VaultStore(this)
+        // v1.5.0: 온디바이스 번역 관리자 (메모 글은 기기 밖으로 나가지 않음)
+        translator = OnDeviceTranslatorManager()
+        translator.onMemoTranslated = { scheduleTranslationUiRefresh() }
+        translator.onStatusChanged = { renderTranslationStatus() }
 
         rootFrame = FrameLayout(this).apply { setBackgroundColor(pal.bg) }
         rootFrame.setOnApplyWindowInsetsListener { v, insets ->
@@ -316,6 +349,10 @@ class MainActivity : FragmentActivity() {
             Session.pendingScreen = null
             loadMemosAsync()
             if (target == SCREEN_SETTINGS) showSettings() else showList()
+            if (Session.justSwitchedLanguage) {
+                Session.justSwitchedLanguage = false
+                main.post { showToast(R.string.settings_language_switched_translating) }
+            }
         } else if (!prefs.appLockEnabled) {
             // v1.1.0 기본값: 앱 전체 잠금 꺼짐 → 앱을 열면 목록이 바로 뜬다. 잠긴 메모만 열 때 확인한다.
             Session.unlocked = true
@@ -325,6 +362,12 @@ class MainActivity : FragmentActivity() {
             val stored = PinHasher.decode(prefs.pinHash)
             if (stored == null) showPinSetup(1, null) else showLockScreen(autoBiometric = true)
         }
+    }
+
+    override fun onDestroy() {
+        main.removeCallbacks(translationRefreshRunnable)
+        if (::translator.isInitialized) translator.close()
+        super.onDestroy()
     }
 
     override fun onResume() {
@@ -570,6 +613,12 @@ class MainActivity : FragmentActivity() {
         memos.clear()
         tagGroups.clear()
         activeGroupId = null
+        // v1.5.0: 잠그면 번역 캐시도 메모리에서 지운다
+        main.removeCallbacks(translationRefreshRunnable)
+        if (::translator.isInitialized) translator.clearCache()
+        editorTranslation = null
+        editorShowingTranslation = false
+        editorBannerRow = null; editorBannerLabel = null; editorTogglePill = null
         clearThumbCache()
         recycleViewerBitmap()
         activeLongDialog = null
@@ -630,6 +679,8 @@ class MainActivity : FragmentActivity() {
                     SCREEN_SETTINGS -> showSettings()
                     SCREEN_TAG_GROUPS -> showTagGroups()
                 }
+                // v1.5.0: 현재 앱 언어 기준으로 번역이 필요한(잠기지 않은) 메모를 백그라운드에서 준비
+                warmUpTranslations()
             }
         }
     }
@@ -1137,6 +1188,10 @@ class MainActivity : FragmentActivity() {
         listSelectionBar = null; listSelectionCount = null; listBundleBtn = null; listNewBtn = null
         listAddGroupBtn = null; listDeleteBtn = null
         listSelectionHint = null
+        listTranslationStatus = null
+        settingsTranslationStatus = null
+        editorBannerRow = null; editorBannerLabel = null; editorTogglePill = null
+        editorTranslation = null; editorShowingTranslation = false
         clearSelectionState()
         dismissSnackbar()
         // v1.4.2: 검색창은 showList 때마다 빈 채로 새로 만들어지므로 검색어 상태도 함께 비운다.
@@ -1222,6 +1277,17 @@ class MainActivity : FragmentActivity() {
         val countLabel = tv("", 13f, pal.textTertiary).apply { setPadding(dp(20), dp(2), dp(20), dp(2)) }
         col.addView(countLabel)
         listCountLabel = countLabel
+
+        // v1.5.0: 온디바이스 번역 진행/모델 다운로드/오류 한 줄 상태 (필요할 때만 보임 · 누르면 다시 시도)
+        val transStatus = tv("", 13f, pal.accent, true).apply {
+            setPadding(dp(20), dp(3), dp(20), dp(3))
+            setLineSpacing(0f, 1.15f)
+            visibility = View.GONE
+            isClickable = true
+            isFocusable = true
+        }
+        col.addView(transStatus, lpMatch())
+        listTranslationStatus = transStatus
 
         // v1.4.1: 선택 모드 한 줄 힌트 배너 — 2개 이상 고르면 사라진다 (v1.4.2: 모드에 맞는 문구, 2줄까지)
         val hintBanner = tv(getString(R.string.quick_select_hint), 14f, pal.accent, true).apply {
@@ -1473,6 +1539,7 @@ class MainActivity : FragmentActivity() {
     }
 
     /** v1.4.5: 글자 입력 메뉴의 붙여넣기(android.R.id.paste / pasteAsPlainText)를 감지하는 EditText */
+    @SuppressLint("AppCompatCustomView")
     private class PasteAwareEditText(context: Context) : EditText(context) {
         var onPasteAction: (() -> Unit)? = null
 
@@ -1590,6 +1657,16 @@ class MainActivity : FragmentActivity() {
             val visibleIds = filtered.map { it.id }.toSet()
             selectedMemoIds.retainAll(visibleIds)
         }
+
+        // v1.5.0: 잠기지 않은 메모 중 번역이 필요한 것만 온디바이스로 준비 (잠긴·비밀 메모는 제외)
+        if (prefs.autoTranslate) {
+            val targetLang = currentTargetLang()
+            for (m in filtered) {
+                if (m.isLocked) continue
+                if (TranslationPolicy.shouldAutoTranslate(m, true, targetLang)) translator.requestMemo(m, targetLang)
+            }
+        }
+        renderTranslationStatus()
 
         listCountLabel?.text = when {
             memos.isEmpty() -> ""
@@ -3293,6 +3370,8 @@ class MainActivity : FragmentActivity() {
         // 썸네일: 잠긴 메모(비밀 메모 또는 개별 비밀번호)면 어떤 사진도 목록에 보여 주지 않는다 (v1.4.3: 규칙을 core 로 옮겨 단위 테스트로 고정)
         val cardPrivacy = MemoCardPrivacy.visibilityFor(m)
         val locked = cardPrivacy.showLockIcon
+        // v1.5.0: 잠기지 않은 메모만 번역 표시 (잠긴·비밀 메모는 번역 캐시 조회조차 하지 않는다)
+        val tr = if (!locked && prefs.autoTranslate) translator.cached(m, currentTargetLang()) else null
         if (!locked && m.photos.isNotEmpty()) {
             val iv = ImageView(this).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
@@ -3307,7 +3386,12 @@ class MainActivity : FragmentActivity() {
 
         val textCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val titleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val titleText = if (m.title.isBlank()) getString(R.string.list_no_title) else m.title
+        val translatedTitle = if (tr != null && tr.titleTranslated && tr.title.isNotBlank()) tr.title else null
+        val titleText = when {
+            translatedTitle != null -> translatedTitle
+            m.title.isBlank() -> getString(R.string.list_no_title)
+            else -> m.title
+        }
 
         // v1.4.7: 제목 바로 옆 아이콘 — 잠긴 메모에서도 아이콘은 제목의 일부로 보여 주고,
         // 본문·사진·설명·숨은 태그는 계속 완전히 숨긴다 (MemoCardPrivacy 그대로)
@@ -3327,6 +3411,17 @@ class MainActivity : FragmentActivity() {
             ellipsize = TextUtils.TruncateAt.END
         }
         titleRow.addView(titleView, LinearLayout.LayoutParams(0, WRAP, 1f))
+        // v1.5.0: 번역해서 보여 주는 중이라는 작은 배지 (잠기지 않은 메모에만)
+        if (tr != null && tr.anyTranslated && !locked) {
+            titleRow.addView(
+                tv(getString(R.string.translate_badge), 11f, pal.accent, true, Gravity.CENTER).apply {
+                    background = rounded(pal.chip, 9f, pal.accent, 1f)
+                    setPadding(dp(6), dp(1), dp(6), dp(1))
+                    maxLines = 1
+                },
+                LinearLayout.LayoutParams(WRAP, WRAP).also { it.marginStart = dp(6) }
+            )
+        }
         if (locked) {
             // 잠긴 메모: 제목 + 자물쇠/열쇠 아이콘만 (개별 비밀번호면 🔑, 비밀 메모만이면 🔒)
             titleRow.addView(
@@ -3345,7 +3440,8 @@ class MainActivity : FragmentActivity() {
 
         if (!locked) {
             // 본문: 보통 굵기(400) 16sp + 넉넉한 줄 간격
-            val previewText = if (m.body.isBlank()) getString(R.string.list_no_body) else m.body.replace('\n', ' ')
+            val displayBody = if (tr != null && tr.bodyTranslated) tr.body else m.body
+            val previewText = if (displayBody.isBlank()) getString(R.string.list_no_body) else displayBody.replace('\n', ' ')
             val preview = tv(previewText, 16f, pal.textSecondary, false).apply {
                 setTypeface(Typeface.DEFAULT, Typeface.NORMAL)
                 maxLines = 2
@@ -3574,6 +3670,8 @@ class MainActivity : FragmentActivity() {
         et.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                // v1.5.0: 번역 보기↔원본 보기 전환처럼 프로그램이 넣은 글은 스크롤 규칙에서 제외
+                if (programmaticEditorSet) return
                 if (count <= 0) return
                 editorHadInsert = true
                 val inserted = if (s != null && start >= 0 && start + count <= s.length) {
@@ -3596,6 +3694,19 @@ class MainActivity : FragmentActivity() {
         scrollTopToken++
         editorScroll = null
         editorHadInsert = false
+        // v1.5.0: 온디바이스 번역 상태 초기화 — 잠긴·비밀 메모와 새 메모는 번역 대상이 아니다
+        editorBannerRow = null; editorBannerLabel = null; editorTogglePill = null
+        listTranslationStatus = null
+        settingsTranslationStatus = null
+        editorTranslation = null
+        editorShowingTranslation = false
+        programmaticEditorSet = false
+        editorOriginalTitle = d.title
+        editorOriginalBody = d.body
+        val editorTargetLang = currentTargetLang()
+        editorTranslationEligible = !d.isNew && !isDraftLocked(d) && prefs.autoTranslate &&
+            (TranslationPolicy.shouldTranslateField(d.title, editorTargetLang) || TranslationPolicy.shouldTranslateField(d.body, editorTargetLang))
+        editorTranslationKey = if (editorTranslationEligible) TranslationPolicy.cacheKey(d.id, d.updatedAt, editorTargetLang) else null
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(pal.bg) }
 
@@ -3636,6 +3747,31 @@ class MainActivity : FragmentActivity() {
             header.addView(delBtn, square(dp(46)))
         }
         root.addView(header)
+
+        // v1.5.0: 번역 표시 중 안내 배너 — 상단 막대 바로 아래, 왼쪽 정렬 '원본 보기 / 번역 보기' 알약
+        val translationBanner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(pal.surface2, 12f, pal.border, 1f)
+            setPadding(dp(12), dp(7), dp(10), dp(7))
+            visibility = View.GONE
+        }
+        val bannerLabel = tv("", 13.5f, pal.textSecondary, true)
+        translationBanner.addView(bannerLabel, LinearLayout.LayoutParams(0, WRAP, 1f))
+        val togglePill = tv(getString(R.string.translate_toggle_view_original), 13.5f, pal.accent, true, Gravity.CENTER).apply {
+            background = rippleBg(rounded(pal.surface, 12f, pal.accent, 1.5f), pal.ripple)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            minHeight = dp(36)
+            isClickable = true
+            isFocusable = true
+            visibility = View.GONE
+            setOnClickListener { onEditorTranslationToggleClick() }
+        }
+        translationBanner.addView(togglePill, lpWrap().also { it.marginStart = dp(8) })
+        root.addView(translationBanner, lpMatch().also { it.setMargins(dp(16), 0, dp(16), dp(4)) })
+        editorBannerRow = translationBanner
+        editorBannerLabel = bannerLabel
+        editorTogglePill = togglePill
 
         val scroll = TopGuardScrollView(this).apply { isFillViewport = true }
         val content = LinearLayout(this).apply {
@@ -3737,6 +3873,8 @@ class MainActivity : FragmentActivity() {
             setPadding(dp(4), dp(6), dp(4), dp(6))
         }
         secretSwitch.setOnCheckedChangeListener { sw, checked ->
+            // v1.5.0: 비밀 메모로 바꿀 때는 번역 보기에서 원본 보기로 돌아간다 (원본을 확인하고 저장)
+            if (checked && editorShowingTranslation) showOriginalEditorView()
             // 앱 기본 PIN 없이 비밀 메모를 켜면 나중에 열 방법이 없으므로 그 자리에서 PIN 을 만들게 안내한다
             if (checked && PinHasher.decode(prefs.pinHash) == null) {
                 sw.isChecked = false
@@ -3870,6 +4008,7 @@ class MainActivity : FragmentActivity() {
         editorSaveBtn = saveBtn
         renderEditorPhotos()
         renderEditorLockRow()
+        initEditorTranslation()
 
         // v1.4.5: 편집기를 열면 항상 제목 맨 위(0, 0) — 본문 커서·자동 포커스가 아래로 끌어내리지 못하게 가드
         scroll.guardAutoScroll(1200L)
@@ -3877,6 +4016,230 @@ class MainActivity : FragmentActivity() {
             if (editorScroll !== scroll || currentScreen != SCREEN_EDITOR) return@post
             scroll.guardAutoScroll(1200L)
             scroll.scrollTo(0, 0)
+        }
+    }
+
+    // ---------------------------------------------------------------- on-device translation (v1.5.0)
+
+    /** 현재 앱 언어 설정에 맞는 번역 대상 언어("ko"|"ja"|"en") */
+    private fun currentTargetLang(): String {
+        val sys = try {
+            resources.configuration.locales[0]?.language
+        } catch (_: Throwable) {
+            null
+        }
+        return TranslationPolicy.targetLangForApp(prefs.appLanguage, sys)
+    }
+
+    /** 자동 번역이 켜져 있으면 잠기지 않은 모든 메모를 현재 대상 언어로 준비 (백그라운드) */
+    private fun warmUpTranslations() {
+        if (!::prefs.isInitialized || !::translator.isInitialized) return
+        if (!prefs.autoTranslate) {
+            renderTranslationStatus()
+            return
+        }
+        val target = currentTargetLang()
+        for (m in memos) {
+            if (m.isLocked) continue
+            if (TranslationPolicy.shouldAutoTranslate(m, true, target)) translator.requestMemo(m, target)
+        }
+        renderTranslationStatus()
+    }
+
+    /** 번역이 끝날 때마다 목록을 매번 다시 그리지 않도록 살짝 모아서 한 번만 갱신 */
+    private fun scheduleTranslationUiRefresh() {
+        main.removeCallbacks(translationRefreshRunnable)
+        main.postDelayed(translationRefreshRunnable, 60L)
+    }
+
+    private fun translationStatusText(): String? {
+        val st = translator.status()
+        return when {
+            st.error -> getString(R.string.translate_status_download_failed)
+            st.downloading -> getString(R.string.translate_status_downloading)
+            st.working -> getString(R.string.translate_status_working, st.pending)
+            else -> null
+        }
+    }
+
+    /** 목록·설정의 번역 상태 한 줄과 편집기 배너를 현재 상태에 맞춘다 */
+    private fun renderTranslationStatus() {
+        if (!::prefs.isInitialized || !::translator.isInitialized) return
+        val text = translationStatusText()
+        for (v in listOfNotNull(listTranslationStatus, settingsTranslationStatus)) {
+            if (text == null) {
+                v.visibility = View.GONE
+            } else {
+                v.text = text
+                v.visibility = View.VISIBLE
+                v.setOnClickListener {
+                    translator.retryFailed()
+                    warmUpTranslations()
+                    if (currentScreen == SCREEN_EDITOR) requestEditorTranslation(force = true)
+                }
+            }
+        }
+        updateEditorTranslationBanner()
+    }
+
+    /** 편집기를 열 때: 캐시된 번역이 있으면 바로 번역 보기, 없으면 원본 편집 상태로 두고 요청 */
+    private fun initEditorTranslation() {
+        val d = draft ?: return
+        val row = editorBannerRow ?: return
+        row.visibility = View.GONE
+        if (!editorTranslationEligible) return
+        val key = editorTranslationKey ?: return
+        val cached = translator.cachedByKey(key)
+        if (cached != null) {
+            if (cached.sourceTitle == d.title && cached.sourceBody == d.body) {
+                showTranslatedEditorView(cached)
+            } else {
+                // 저장된 원본과 다른 글이면(편집 중) 번역 보기를 쓰지 않는다 — 저장 후 번역
+                editorTranslationEligible = false
+                row.visibility = View.GONE
+            }
+            return
+        }
+        editorTranslation = null
+        updateEditorTranslationBanner()
+        translator.requestTexts(d.id, d.updatedAt, currentTargetLang(), d.title, d.body, force = false)
+        updateEditorTranslationBanner()
+    }
+
+    /** 번역 결과가 도착했을 때 — 사용자가 원본을 고치지 않았으면 번역 보기로 바꿔 준다 */
+    private fun onEditorTranslationReady() {
+        if (currentScreen != SCREEN_EDITOR) {
+            updateEditorTranslationBanner()
+            return
+        }
+        val key = editorTranslationKey
+        if (key == null || !editorTranslationEligible) return
+        val tr = translator.cachedByKey(key)
+        if (tr != null) {
+            editorTranslation = tr
+            if (!editorShowingTranslation) {
+                val titleNow = editorTitleEt?.text?.toString()
+                val bodyNow = editorBodyEt?.text?.toString()
+                if (titleNow == tr.sourceTitle && bodyNow == tr.sourceBody) {
+                    showTranslatedEditorView(tr)
+                    return
+                }
+            }
+        }
+        updateEditorTranslationBanner()
+    }
+
+    private fun requestEditorTranslation(force: Boolean) {
+        val d = draft ?: return
+        if (!editorTranslationEligible) return
+        // 저장 전에 원본 글을 고쳤다면 저장 후에 번역한다 (저장된 원본과 다른 글을 캐시에 넣지 않음)
+        if (d.title != editorOriginalTitle || d.body != editorOriginalBody) {
+            showToast(R.string.translate_save_first_toast)
+            updateEditorTranslationBanner()
+            return
+        }
+        translator.requestTexts(d.id, d.updatedAt, currentTargetLang(), d.title, d.body, force = force)
+        updateEditorTranslationBanner()
+    }
+
+    /** 편집기 상단 배너 문구·알약 표시를 현재 상태에 맞춘다 */
+    private fun updateEditorTranslationBanner() {
+        if (currentScreen != SCREEN_EDITOR) return
+        val row = editorBannerRow ?: return
+        val label = editorBannerLabel ?: return
+        val pill = editorTogglePill ?: return
+        if (!editorTranslationEligible) {
+            row.visibility = View.GONE
+            return
+        }
+        row.visibility = View.VISIBLE
+        label.setTextColor(pal.textSecondary)
+        val tr = editorTranslation
+        if (tr != null) {
+            pill.visibility = View.VISIBLE
+            if (editorShowingTranslation) {
+                label.text = getString(R.string.translate_banner_viewing)
+                pill.text = getString(R.string.translate_toggle_view_original)
+            } else {
+                label.text = getString(R.string.translate_banner_original)
+                pill.text = getString(R.string.translate_toggle_view_translation)
+            }
+        } else {
+            val st = translator.status()
+            when {
+                st.error -> {
+                    label.text = getString(R.string.translate_banner_failed)
+                    pill.text = getString(R.string.translate_toggle_retry)
+                    pill.visibility = View.VISIBLE
+                }
+                st.downloading -> {
+                    label.text = getString(R.string.translate_banner_pending_download)
+                    pill.visibility = View.GONE
+                }
+                else -> {
+                    label.text = getString(R.string.translate_banner_pending)
+                    pill.visibility = View.GONE
+                }
+            }
+        }
+    }
+
+    private fun onEditorTranslationToggleClick() {
+        val d = draft ?: return
+        if (editorShowingTranslation) {
+            showOriginalEditorView()
+            return
+        }
+        collectEditorIntoDraft()
+        val tr = editorTranslation
+        if (tr != null) {
+            if (d.title != tr.sourceTitle || d.body != tr.sourceBody) {
+                showToast(R.string.translate_save_first_toast)
+                return
+            }
+            showTranslatedEditorView(tr)
+        } else {
+            translator.retryFailed()
+            requestEditorTranslation(force = true)
+        }
+    }
+
+    /** 번역문을 편집기 입력칸에 보여 준다 — 읽기 전용, 저장은 항상 원본(d.title/body)을 쓴다 */
+    private fun showTranslatedEditorView(tr: OnDeviceTranslatorManager.TranslatedMemo) {
+        val d = draft ?: return
+        if (!editorShowingTranslation) collectEditorIntoDraft()
+        editorTranslation = tr
+        editorShowingTranslation = true
+        setEditorTextEditable(false)
+        programmaticEditorSet = true
+        editorTitleEt?.setText(tr.displayTitle(d.title))
+        editorBodyEt?.setText(tr.displayBody(d.body))
+        programmaticEditorSet = false
+        editorHadInsert = false
+        updateEditorTranslationBanner()
+    }
+
+    /** 원본 보기 — 편집 가능한 원본 글로 돌아간다 */
+    private fun showOriginalEditorView() {
+        val d = draft ?: return
+        editorShowingTranslation = false
+        setEditorTextEditable(true)
+        programmaticEditorSet = true
+        editorTitleEt?.setText(d.title)
+        editorBodyEt?.setText(d.body)
+        programmaticEditorSet = false
+        updateEditorTranslationBanner()
+    }
+
+    private fun setEditorTextEditable(editable: Boolean) {
+        for (et in listOfNotNull(editorTitleEt, editorBodyEt)) {
+            et.isEnabled = editable
+            et.isFocusable = editable
+            et.isFocusableInTouchMode = editable
+            et.setCursorVisible(editable)
+            et.setTextColor(pal.text)
+            et.setHintTextColor(pal.textTertiary)
+            et.alpha = 1f
         }
     }
 
@@ -4157,8 +4520,11 @@ class MainActivity : FragmentActivity() {
 
     private fun collectEditorIntoDraft() {
         val d = draft ?: return
-        editorTitleEt?.let { d.title = it.text.toString() }
-        editorBodyEt?.let { d.body = it.text.toString() }
+        // v1.5.0: 번역 보기 중인 입력칸에는 번역문이 들어 있으므로 원본(d.title/body)을 덮으지 않는다
+        if (!editorShowingTranslation) {
+            editorTitleEt?.let { d.title = it.text.toString() }
+            editorBodyEt?.let { d.body = it.text.toString() }
+        }
         editorTagsEt?.let { d.tagsText = it.text.toString() }
         editorPinSwitch?.let { d.pinned = it.isChecked }
         editorSecretSwitch?.let { d.isSecret = it.isChecked }
@@ -4225,6 +4591,8 @@ class MainActivity : FragmentActivity() {
                 for (pid in removedPhotos) thumbCache.remove(pid)
                 val idx = memos.indexOfFirst { it.id == draftId }
                 if (idx >= 0) memos[idx] = memo else memos.add(memo)
+                // v1.5.0: 수정된 메모의 옛 번역 캐시는 무효 (updatedAt 이 바뀌어 새로 번역된다)
+                translator.evictMemo(memo.id)
                 draft = null
                 listScroll?.scrollTo(0, 0)
                 showToast(R.string.editor_saved)
@@ -4290,6 +4658,7 @@ class MainActivity : FragmentActivity() {
             main.post {
                 for (p in photoIds) thumbCache.remove(p)
                 memos.removeAll { it.id == d.id }
+                translator.evictMemo(d.id)
                 showToast(R.string.editor_deleted)
                 showList()
             }
@@ -4894,6 +5263,9 @@ class MainActivity : FragmentActivity() {
 
     private fun showSettings() {
         currentScreen = SCREEN_SETTINGS
+        listTranslationStatus = null
+        settingsTranslationStatus = null
+        editorBannerRow = null; editorBannerLabel = null; editorTogglePill = null
         clearSelectionState()
         dismissSnackbar()
         clearModalPinState()
@@ -5096,6 +5468,46 @@ class MainActivity : FragmentActivity() {
             lpMatch().also { it.topMargin = dp(8) }
         )
 
+        // v1.5.0: 온디바이스 번역 토글 — 기본 켜짐, 잠긴 메모 제외·원본 보존을 안내
+        val translateRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(pal.surface, 14f, pal.border, 1f)
+            setPadding(dp(16), dp(8), dp(12), dp(8))
+        }
+        val translateCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        translateCol.addView(tv(getString(R.string.settings_auto_translate), 16f, pal.text, true), lpMatch())
+        translateCol.addView(
+            tv(getString(R.string.settings_auto_translate_desc), 13f, pal.textTertiary).apply { setLineSpacing(0f, 1.15f) },
+            lpMatch().also { it.topMargin = dp(2) }
+        )
+        translateRow.addView(translateCol, LinearLayout.LayoutParams(0, WRAP, 1f))
+        val translateSwitch = Switch(this).apply { isChecked = prefs.autoTranslate }
+        translateSwitch.setOnCheckedChangeListener { _, checked ->
+            if (prefs.autoTranslate == checked) return@setOnCheckedChangeListener
+            prefs.autoTranslate = checked
+            if (checked) {
+                warmUpTranslations()
+                showToast(R.string.settings_auto_translate_on_toast)
+            } else {
+                translator.clearCache()
+                showToast(R.string.settings_auto_translate_off_toast)
+                renderTranslationStatus()
+            }
+        }
+        translateRow.addView(translateSwitch)
+        col.addView(translateRow, lpMatch().also { it.topMargin = dp(8) })
+        col.addView(noteText(getString(R.string.settings_auto_translate_note)))
+        val settingsTransStatus = tv("", 13f, pal.accent, true).apply {
+            setPadding(dp(4), dp(4), dp(4), dp(2))
+            setLineSpacing(0f, 1.15f)
+            visibility = View.GONE
+            isClickable = true
+            isFocusable = true
+        }
+        col.addView(settingsTransStatus, lpMatch())
+        settingsTranslationStatus = settingsTransStatus
+
         // ---- 카테고리 그룹 (v1.3.0)
         col.addView(sectionHeader(getString(R.string.settings_section_groups)))
         col.addView(
@@ -5148,6 +5560,7 @@ class MainActivity : FragmentActivity() {
         scroll.addView(col)
         root.addView(scroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
         screenHost.addView(root)
+        renderTranslationStatus()
     }
 
     private fun recreateKeepingUnlocked() {
@@ -5187,6 +5600,8 @@ class MainActivity : FragmentActivity() {
         }
         Session.pendingScreen = SCREEN_SETTINGS
         Session.skipAutoLock++
+        // v1.5.0: 언어를 바꾸면 잠기지 않은 메모를 새 언어로 온디바이스 번역한다
+        Session.justSwitchedLanguage = true
         recreate()
     }
 
