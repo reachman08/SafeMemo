@@ -29,6 +29,7 @@ import android.view.ViewOutlineProvider
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -53,6 +54,7 @@ import com.jihoon.safememo.core.PhotoRef
 import com.jihoon.safememo.core.PinHasher
 import com.jihoon.safememo.core.PinKeypad
 import com.jihoon.safememo.core.QuickGroups
+import com.jihoon.safememo.core.QuickPickMode
 import com.jihoon.safememo.core.TagGroup
 import com.jihoon.safememo.core.TagGroups
 import com.jihoon.safememo.core.UpdateSecurity
@@ -162,6 +164,8 @@ class MainActivity : FragmentActivity() {
     private var listSelectionCount: TextView? = null
     private var listBundleBtn: TextView? = null
     private var listNewBtn: TextView? = null
+    /** v1.4.1: 선택 모드 한 줄 안내 배너 ("묶을 항목 2개 이상을 눌러 선택하세요") */
+    private var listSelectionHint: TextView? = null
     private var snackbarView: View? = null
     private var snackbarRunnable: Runnable? = null
 
@@ -1064,6 +1068,7 @@ class MainActivity : FragmentActivity() {
         screenHost.removeAllViews()
         listCardsHost = null; listTagRow = null; listTagScroll = null; listCountLabel = null; listQuickPill = null
         listSelectionBar = null; listSelectionCount = null; listBundleBtn = null; listNewBtn = null
+        listSelectionHint = null
         clearSelectionState()
         dismissSnackbar()
         editorTitleEt = null; editorBodyEt = null; editorTagsEt = null; editorPinSwitch = null; editorSecretSwitch = null
@@ -1146,6 +1151,17 @@ class MainActivity : FragmentActivity() {
         val countLabel = tv("", 13f, pal.textTertiary).apply { setPadding(dp(20), dp(2), dp(20), dp(2)) }
         col.addView(countLabel)
         listCountLabel = countLabel
+
+        // v1.4.1: 선택 모드 한 줄 힌트 배너 — 2개 이상 고르면 사라진다
+        val hintBanner = tv(getString(R.string.quick_select_hint), 14f, pal.accent, true).apply {
+            background = rounded(pal.surface2, 12f, pal.accent, 1f)
+            setPadding(dp(14), dp(9), dp(14), dp(9))
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            visibility = View.GONE
+        }
+        col.addView(hintBanner, lpMatch().also { it.setMargins(dp(16), dp(2), dp(16), dp(4)) })
+        listSelectionHint = hintBanner
 
         val scroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = false }
         val cardsHost = LinearLayout(this).apply {
@@ -1282,7 +1298,7 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    /** v1.3.0: '+ 그룹' — 왼손잡이가 바로 닿는 필터 바 맨 왼쪽의 새 그룹 버튼 */
+    /** v1.3.0: '+ 그룹' — 왼손잡이가 바로 닿는 필터 바 맨 왼쪽의 새 그룹 버튼 (v1.4.1: 제목 입력창 없이 바로 빠른 선택 모드) */
     private fun addGroupChip(): TextView =
         tv(getString(R.string.list_tag_add_group), 14f, pal.accent, true, Gravity.CENTER).apply {
             background = rippleBg(rounded(pal.surface, 14f, pal.accent, 1.5f), pal.ripple)
@@ -1291,7 +1307,7 @@ class MainActivity : FragmentActivity() {
             minHeight = dp(44)
             isClickable = true
             isFocusable = true
-            setOnClickListener { showTagGroupDialog(null) }
+            setOnClickListener { beginQuickGroupPick() }
         }
 
     private fun refreshList() {
@@ -1307,10 +1323,10 @@ class MainActivity : FragmentActivity() {
         if (activeGroupId != null && tagGroups.none { it.id == activeGroupId }) activeGroupId = null
         val activeGroup = tagGroups.firstOrNull { it.id == activeGroupId }
         // v1.4.0: 선택 상태 정리 — 지금 보이지 않는 태그는 선택에서 빠진다 (빠른 확인 만료 등)
+        // v1.4.1: 선택이 0개가 되어도 ✕ 취소·뒤로 가기 전까지는 선택 모드를 유지한다 ('+ 그룹'은 0개에서 시작)
         if (selectionMode == SELECT_TAGS) {
             val visibleKeys = allTags.map { it.lowercase(Locale.ROOT) }.toSet()
             selectedTagMap.keys.retainAll(visibleKeys)
-            if (selectedTagMap.isEmpty()) selectionMode = null
         }
         val selectingTags = selectionMode == SELECT_TAGS
         val tagRow = listTagRow
@@ -1321,7 +1337,7 @@ class MainActivity : FragmentActivity() {
             val addChip = addGroupChip()
             addChip.setOnClickListener {
                 clearSelectionState()
-                showTagGroupDialog(null)
+                beginQuickGroupPick()
             }
             tagRow.addView(addChip, lpWrap().also { it.setMargins(dp(4), dp(4), dp(4), dp(4)) })
             if (allTags.isNotEmpty() || tagGroups.isNotEmpty()) {
@@ -1378,7 +1394,6 @@ class MainActivity : FragmentActivity() {
         if (selectionMode == SELECT_MEMOS) {
             val visibleIds = filtered.map { it.id }.toSet()
             selectedMemoIds.retainAll(visibleIds)
-            if (selectedMemoIds.isEmpty()) selectionMode = null
         }
 
         listCountLabel?.text = when {
@@ -1453,7 +1468,6 @@ class MainActivity : FragmentActivity() {
         if (n.isEmpty()) return
         val key = n.lowercase(Locale.ROOT)
         if (selectedTagMap.containsKey(key)) selectedTagMap.remove(key) else selectedTagMap[key] = n
-        if (selectedTagMap.isEmpty()) selectionMode = null
         if (currentScreen == SCREEN_LIST) refreshList()
     }
 
@@ -1467,16 +1481,42 @@ class MainActivity : FragmentActivity() {
 
     private fun toggleMemoSelection(id: String) {
         if (!selectedMemoIds.add(id)) selectedMemoIds.remove(id)
-        if (selectedMemoIds.isEmpty()) selectionMode = null
         if (currentScreen == SCREEN_LIST) refreshList()
+    }
+
+    /**
+     * v1.4.1: '+ 그룹' · '+ 새 그룹' — 제목 입력창 없이 바로 빠른 선택 모드로 들어간다.
+     * 보이는 카테고리가 있으면 카테고리 칩 선택, 없으면 메모 카드 선택 (0개에서 시작 → 안내 배너·선택 막대가 바로 보인다).
+     * 묶을 항목이 하나도 없으면 안내만 띄운다.
+     */
+    private fun beginQuickGroupPick() {
+        val visibleTags = TagGroups.visibleTags(memos, isQuickUnlocked())
+        val mode = QuickGroups.defaultPickMode(visibleTags.size, memos.size)
+        if (mode == QuickPickMode.NONE) {
+            clearSelectionState()
+            showToast(R.string.quick_no_items)
+            if (currentScreen == SCREEN_LIST && Session.unlocked) refreshList()
+            return
+        }
+        selectionMode = if (mode == QuickPickMode.TAGS) SELECT_TAGS else SELECT_MEMOS
+        selectedTagMap.clear()
+        selectedMemoIds.clear()
+        if (mode == QuickPickMode.MEMOS) {
+            // 메모 카드 선택은 지금 보이는 카드만 고를 수 있으므로 걸러 보기 필터를 풀어 모든 메모를 보여 준다
+            activeTag = null
+            activeGroupId = null
+        }
+        if (currentScreen == SCREEN_LIST && Session.unlocked) refreshList()
     }
 
     /** 목록 왼쪽 아래 떠 있는 선택 막대: 개수 표시 · 2개 이상일 때만 [그룹으로 묶기] 활성화 · ✕ 취소 */
     private fun updateSelectionBar() {
         val bar = listSelectionBar ?: return
         val newBtn = listNewBtn
+        val hint = listSelectionHint
         val mode = selectionMode
         if (mode == null) {
+            if (hint != null && hint.visibility != View.GONE) hint.visibility = View.GONE
             if (bar.visibility == View.VISIBLE) {
                 bar.animate().cancel()
                 bar.animate().alpha(0f).translationY(dp(12).toFloat()).setDuration(130).withEndAction {
@@ -1492,6 +1532,8 @@ class MainActivity : FragmentActivity() {
             return
         }
         val count = if (mode == SELECT_TAGS) selectedTagMap.size else selectedMemoIds.size
+        // v1.4.1: 2개 미만일 때는 한 줄 힌트 배너를 보여 주고, 2개 이상 고르면 숨긴다
+        if (hint != null) hint.visibility = if (count < QuickGroups.MIN_SELECTION) View.VISIBLE else View.GONE
         listSelectionCount?.text = getString(R.string.quick_select_count, count)
         val can = QuickGroups.canBundle(count)
         listBundleBtn?.let { b ->
@@ -1535,10 +1577,8 @@ class MainActivity : FragmentActivity() {
             activeGroupId = group.id
             activeTag = null
             refreshList()
-            showSnackbar(
-                getString(R.string.quick_group_created, group.name),
-                getString(R.string.quick_rename_action)
-            ) { showTagGroupDialog(group) }
+            // v1.4.1: 합쳐진 직후에만 그룹 제목을 묻는다 (확인·건너뛰기 모두 합친 그룹은 그대로 유지)
+            showGroupRenameDialog(group) { showGroupCreatedSnackbar(group.id, null) }
         }
     }
 
@@ -1583,12 +1623,100 @@ class MainActivity : FragmentActivity() {
                 activeGroupId = plan.group.id
                 activeTag = null
                 refreshList()
-                showSnackbar(
-                    getString(R.string.quick_memo_bundled, plan.group.name, memoCount),
-                    getString(R.string.quick_rename_action)
-                ) { showTagGroupDialog(plan.group) }
+                // v1.4.1: 합쳐진 직후에만 그룹 제목을 묻는다
+                showGroupRenameDialog(plan.group) { showGroupCreatedSnackbar(plan.group.id, memoCount) }
             }
         }
+    }
+
+    /** v1.4.1: 묶은 뒤 알림 막대 — 지금 이름으로 메시지를 만들고, '이름 바꾸기'로 제목 입력창을 다시 연다 */
+    private fun showGroupCreatedSnackbar(groupId: String, memoCount: Int?) {
+        val g = tagGroups.firstOrNull { it.id == groupId } ?: return
+        val msg = if (memoCount == null) getString(R.string.quick_group_created, g.name)
+        else getString(R.string.quick_memo_bundled, g.name, memoCount)
+        showSnackbar(msg, getString(R.string.quick_rename_action)) {
+            val current = tagGroups.firstOrNull { it.id == groupId } ?: return@showSnackbar
+            showGroupRenameDialog(current, null)
+        }
+    }
+
+    /**
+     * v1.4.1: 합쳐진 그룹의 제목을 바로 묻는 가벼운 한 칸 대화상자.
+     * 스마트 이름이 미리 채워지고 전체 선택되어 있어 그대로 [확인]을 누르면 이름을 유지하고,
+     * 바로 입력하고 [확인]을 누르면 새 제목으로 바꾼다.
+     * [건너뛰기] · 바깥 누르기 · 뒤로 가기는 합친 그룹을 그대로 둔다 (묶음을 되돌리지 않는다).
+     */
+    private fun showGroupRenameDialog(group: TagGroup, onDone: ((TagGroup) -> Unit)?) {
+        var handledByConfirm = false
+        val nameEt = EditText(this).apply {
+            hint = getString(R.string.tag_group_name_hint)
+            setHintTextColor(pal.textTertiary)
+            setTextColor(pal.text)
+            textSize = 18f
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT
+            background = rounded(pal.surface2, 12f, pal.border, 1f)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setText(group.name)
+            setSelection(0, group.name.length)
+        }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(10), dp(22), dp(8))
+        }
+        col.addView(nameEt, lpMatch())
+
+        val dlg = AlertDialog.Builder(this)
+            .setTitle(R.string.quick_post_group_title)
+            .setView(col)
+            .setPositiveButton(R.string.common_ok, null)
+            .setNegativeButton(R.string.quick_skip_btn, null)
+            .create()
+        dlg.setOnShowListener {
+            dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val name = TagGroups.normalizeName(nameEt.text.toString())
+                if (name.isEmpty()) {
+                    nameEt.error = getString(R.string.tag_group_name_required)
+                    nameEt.requestFocus()
+                    return@setOnClickListener
+                }
+                handledByConfirm = true
+                try {
+                    dlg.dismiss()
+                } catch (_: Throwable) {
+                }
+                if (name == group.name) {
+                    onDone?.invoke(group)
+                    return@setOnClickListener
+                }
+                val updated = TagGroups.withChanges(group, name, group.tags)
+                val next = tagGroups.toMutableList()
+                val idx = next.indexOfFirst { it.id == updated.id }
+                if (idx >= 0) next[idx] = updated else next.add(updated)
+                commitTagGroups(next) {
+                    showToast(R.string.tag_group_saved)
+                    when (currentScreen) {
+                        SCREEN_LIST -> refreshList()
+                        SCREEN_TAG_GROUPS -> showTagGroups()
+                    }
+                    onDone?.invoke(updated)
+                }
+            }
+            nameEt.requestFocus()
+            nameEt.setSelection(0, nameEt.text.length)
+            try {
+                dlg.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+                val imm = getSystemService(InputMethodManager::class.java)
+                imm?.showSoftInput(nameEt, InputMethodManager.SHOW_IMPLICIT)
+            } catch (_: Throwable) {
+            }
+        }
+        dlg.setOnDismissListener {
+            shownDialogs.remove(dlg)
+            if (!handledByConfirm) onDone?.invoke(group)
+        }
+        dlg.show()
+        shownDialogs.add(dlg)
     }
 
     /** v1.4.0: 화면 아래에 잠깐 떠는 알림 막대 — 메시지 + 선택적 동작 버튼(예: 이름 바꾸기) */
@@ -3412,7 +3540,7 @@ class MainActivity : FragmentActivity() {
         col.addView(scroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
         root.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
 
-        // 왼손잡이 배려: '+ 새 그룹' 은 왼쪽 아래
+        // 왼손잡이 배려: '+ 새 그룹' 은 왼쪽 아래 — v1.4.1: 제목 입력창 없이 메모 목록의 빠른 선택 모드로 바로 들어간다
         val newBtn = btn(
             getString(R.string.tag_groups_new),
             rippleBg(rounded(pal.accent, 18f), rippleOnAccent()),
@@ -3420,7 +3548,10 @@ class MainActivity : FragmentActivity() {
         ).apply {
             elevation = dp(6).toFloat()
             setPadding(dp(24), 0, dp(24), 0)
-            setOnClickListener { showTagGroupDialog(null) }
+            setOnClickListener {
+                showList()
+                beginQuickGroupPick()
+            }
         }
         root.addView(newBtn, FrameLayout.LayoutParams(WRAP, dp(56), Gravity.BOTTOM or Gravity.START).also {
             it.setMargins(dp(18), 0, 0, dp(22))
@@ -3429,9 +3560,8 @@ class MainActivity : FragmentActivity() {
         screenHost.addView(root)
     }
 
-    /** v1.3.0: 카테고리 그룹 만들기/편집 대화상자 (existing == null 이면 새 그룹) */
-    private fun showTagGroupDialog(existing: TagGroup?) {
-        val editing = existing != null
+    /** v1.4.1: 이미 만든 그룹의 편집·이름 변경·삭제 전용 대화상자 (새 그룹은 '+ 그룹' → 빠른 선택 → 합친 뒤 제목 입력) */
+    private fun showTagGroupDialog(group: TagGroup) {
         // 체크박스에 보여 줄 카테고리: 보이는 메모의 태그 + 이 그룹에 이미 들어 있던 태그
         // (잠긴 메모의 태그는 빠른 확인 10분 중일 때만 보인다)
         val ordered = LinkedHashMap<String, String>() // 소문자 키 → 화면에 보여 줄 표기
@@ -3439,12 +3569,12 @@ class MainActivity : FragmentActivity() {
             val n = TagGroups.normalizeTag(t)
             if (n.isNotEmpty()) ordered.putIfAbsent(n.lowercase(Locale.ROOT), n)
         }
-        existing?.tags?.forEach { raw ->
+        group.tags.forEach { raw ->
             val n = TagGroups.normalizeTag(raw)
             if (n.isNotEmpty()) ordered.putIfAbsent(n.lowercase(Locale.ROOT), n)
         }
         val checkedKeys = LinkedHashSet<String>()
-        existing?.tags?.forEach { raw ->
+        group.tags.forEach { raw ->
             val n = TagGroups.normalizeTag(raw)
             if (n.isNotEmpty()) checkedKeys.add(n.lowercase(Locale.ROOT))
         }
@@ -3462,7 +3592,7 @@ class MainActivity : FragmentActivity() {
             inputType = InputType.TYPE_CLASS_TEXT
             background = rounded(pal.surface2, 12f, pal.border, 1f)
             setPadding(dp(14), dp(12), dp(14), dp(12))
-            setText(existing?.name ?: "")
+            setText(group.name)
             setSelection(text.length)
         }
         col.addView(nameEt, lpMatch())
@@ -3553,11 +3683,11 @@ class MainActivity : FragmentActivity() {
         }
 
         val builder = AlertDialog.Builder(this)
-            .setTitle(if (editing) R.string.tag_group_dialog_edit_title else R.string.tag_group_dialog_new_title)
+            .setTitle(R.string.tag_group_dialog_edit_title)
             .setView(scroll)
             .setPositiveButton(R.string.action_save, null)
             .setNegativeButton(R.string.common_cancel, null)
-        if (editing) builder.setNeutralButton(R.string.tag_group_delete_btn, null)
+            .setNeutralButton(R.string.tag_group_delete_btn, null)
         val dlg = builder.create()
         val afterChange: () -> Unit = {
             when (currentScreen) {
@@ -3579,11 +3709,10 @@ class MainActivity : FragmentActivity() {
                     showToast(R.string.tag_group_need_tags)
                     return@setOnClickListener
                 }
-                val group = if (existing != null) TagGroups.withChanges(existing, name, selected)
-                else TagGroups.create(name, selected, UUID.randomUUID().toString())
+                val updated = TagGroups.withChanges(group, name, selected)
                 val next = tagGroups.toMutableList()
-                val idx = next.indexOfFirst { it.id == group.id }
-                if (idx >= 0) next[idx] = group else next.add(group)
+                val idx = next.indexOfFirst { it.id == updated.id }
+                if (idx >= 0) next[idx] = updated
                 try {
                     dlg.dismiss()
                 } catch (_: Throwable) {
@@ -3593,11 +3722,9 @@ class MainActivity : FragmentActivity() {
                     afterChange()
                 }
             }
-            if (existing != null) {
-                val delBtn = dlg.getButton(AlertDialog.BUTTON_NEUTRAL)
-                delBtn.setTextColor(pal.danger)
-                delBtn.setOnClickListener { confirmDeleteTagGroup(existing, dlg, afterChange) }
-            }
+            val delBtn = dlg.getButton(AlertDialog.BUTTON_NEUTRAL)
+            delBtn.setTextColor(pal.danger)
+            delBtn.setOnClickListener { confirmDeleteTagGroup(group, dlg, afterChange) }
         }
         dlg.setOnDismissListener { shownDialogs.remove(dlg) }
         dlg.show()

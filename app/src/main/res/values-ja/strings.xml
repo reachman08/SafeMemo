@@ -282,4 +282,9 @@
     <string name="quick_memo_bundled">📁「%1$s」（メモ%2$d件）をまとめました</string>
     <string name="quick_default_group_name_fmt">グループ%d</string>
     <string name="quick_selected_desc">選択中</string>
+    <!-- v1.4.1: タイトル入力欄を廃止 — まとめた後だけグループ名を入力 -->
+    <string name="quick_select_hint">まとめる項目を2つ以上タップして選んでください</string>
+    <string name="quick_post_group_title">まとめたグループのタイトル</string>
+    <string name="quick_skip_btn">スキップ</string>
+    <string name="quick_no_items">まとめる項目がありません</string>
 </resources>

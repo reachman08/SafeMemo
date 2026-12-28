@@ -5,7 +5,10 @@ import java.util.Locale
 /**
  * v1.4.0 빠른 묶기 (길게 눌러 여러 개 선택 → 입력 없이 한 번에 그룹으로 묶기) — 순수 Kotlin, JVM 단위 테스트 가능.
  *
- * 사용자 요청: "그룹으로 묶을 때 제목을 하나하나 입력하지 않고 목록을 길게 눌러 여러개 2부터 묶을 수 있게"
+ * 사용자 요청 (v1.4.0): "그룹으로 묶을 때 제목을 하나하나 입력하지 않고 목록을 길게 눌러 여러개 2부터 묶을 수 있게"
+ * 사용자 요청 (v1.4.1): "아직 그룹 묶기가 제목 입력을 하도록 되어 있다 입력 창은 없애고 길게 눌러서 합쳐지면 그룹 제목 기입하도록"
+ *   → '+ 그룹' · '+ 새 그룹' 은 제목 입력창 없이 바로 빠른 선택 모드([defaultPickMode]),
+ *     제목 입력은 합쳐진 직후의 한 칸 대화상자에서만 묻는다.
  *
  * 동작 규칙:
  * - 2개 이상 선택했을 때만 묶을 수 있다 ([canBundle]).
@@ -20,6 +23,9 @@ import java.util.Locale
  *   수집도, 이름 충돌 검사도 하지 않는다 → 자동 그룹 이름에 숨은 태그 이름이 절대 드러나지 않는다.
  * - 이름 길이는 항상 40자 이하 ([TagGroups.MAX_NAME_LENGTH]).
  */
+/** v1.4.1: '+ 그룹' · '+ 새 그룹' 을 눌렀을 때 바로 들어갈 빠른 선택 모드 */
+enum class QuickPickMode { TAGS, MEMOS, NONE }
+
 data class QuickGroupPlan(
     /** 새로 만들 그룹 (ID·이름·태그가 모두 채워져 있다) */
     val group: TagGroup,
@@ -40,6 +46,21 @@ object QuickGroups {
 
     /** 2개 이상 선택했을 때만 묶기 버튼이 활성화된다 */
     fun canBundle(selectedCount: Int): Boolean = selectedCount >= MIN_SELECTION
+
+    /**
+     * v1.4.1: '+ 그룹' · '+ 새 그룹' 진입 시 고를 빠른 선택 모드 (제목 입력창 없이 바로 선택 모드).
+     * - 보이는 카테고리가 2개 이상 → 카테고리 칩 선택 ([QuickPickMode.TAGS])
+     * - 카테고리가 2개 미만이고 메모가 2개 이상 → 메모 카드 선택 ([QuickPickMode.MEMOS])
+     * - 항목이 1개뿐이어도 있으면 그 종류의 선택 모드로 들어가 안내 문구를 보여 준다
+     * - 둘 다 없으면 [QuickPickMode.NONE] (묶을 항목이 없음)
+     */
+    fun defaultPickMode(tagCount: Int, memoCount: Int): QuickPickMode = when {
+        tagCount >= MIN_SELECTION -> QuickPickMode.TAGS
+        memoCount >= MIN_SELECTION -> QuickPickMode.MEMOS
+        tagCount >= 1 -> QuickPickMode.TAGS
+        memoCount >= 1 -> QuickPickMode.MEMOS
+        else -> QuickPickMode.NONE
+    }
 
     /**
      * 자동 그룹 이름 만들기.

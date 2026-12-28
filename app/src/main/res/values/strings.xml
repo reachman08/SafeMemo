@@ -282,4 +282,9 @@
     <string name="quick_memo_bundled">📁 \"%1$s\" (%2$d개 메모) 묶음 완료</string>
     <string name="quick_default_group_name_fmt">묶음 %d</string>
     <string name="quick_selected_desc">선택됨</string>
+    <!-- v1.4.1: 제목 입력창 제거 — 합친 뒤에만 그룹 제목 입력 -->
+    <string name="quick_select_hint">묶을 항목 2개 이상을 눌러 선택하세요</string>
+    <string name="quick_post_group_title">합친 그룹의 제목</string>
+    <string name="quick_skip_btn">건너뛰기</string>
+    <string name="quick_no_items">묶을 항목이 없습니다</string>
 </resources>

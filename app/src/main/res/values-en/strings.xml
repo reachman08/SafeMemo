@@ -282,4 +282,9 @@
     <string name="quick_memo_bundled">📁 \"%1$s\" (%2$d memos) grouped</string>
     <string name="quick_default_group_name_fmt">Group %d</string>
     <string name="quick_selected_desc">Selected</string>
+    <!-- v1.4.1: no upfront title input — ask for the group title only after merging -->
+    <string name="quick_select_hint">Tap 2 or more items to select</string>
+    <string name="quick_post_group_title">Title for the merged group</string>
+    <string name="quick_skip_btn">Skip</string>
+    <string name="quick_no_items">Nothing to group</string>
 </resources>

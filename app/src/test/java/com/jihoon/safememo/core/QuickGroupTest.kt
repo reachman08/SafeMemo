@@ -475,4 +475,29 @@ class QuickGroupTest {
         )!!
         assertEquals("A목록 · C목록 (2)", g2.name)
     }
+
+    // ---------- v1.4.1: '+ 그룹' · '+ 새 그룹' 진입 시 빠른 선택 모드 ----------
+
+    @Test
+    fun defaultPickMode_prefersTagsWhenTwoOrMoreVisible() {
+        assertEquals(QuickPickMode.TAGS, QuickGroups.defaultPickMode(2, 0))
+        assertEquals(QuickPickMode.TAGS, QuickGroups.defaultPickMode(5, 12))
+    }
+
+    @Test
+    fun defaultPickMode_fallsBackToMemosWhenFewerThanTwoTags() {
+        assertEquals(QuickPickMode.MEMOS, QuickGroups.defaultPickMode(0, 2))
+        assertEquals(QuickPickMode.MEMOS, QuickGroups.defaultPickMode(1, 3))
+    }
+
+    @Test
+    fun defaultPickMode_singleItemStillOpensItsMode() {
+        assertEquals(QuickPickMode.TAGS, QuickGroups.defaultPickMode(1, 0))
+        assertEquals(QuickPickMode.MEMOS, QuickGroups.defaultPickMode(0, 1))
+    }
+
+    @Test
+    fun defaultPickMode_nothingToPick() {
+        assertEquals(QuickPickMode.NONE, QuickGroups.defaultPickMode(0, 0))
+    }
 }
