@@ -1,13 +1,13 @@
-# 비밀메모 (SecretMemo) v1.5.2
+# 비밀메모 (SecretMemo) v1.5.3
 
 광고·분석·추적 없이 이 휴대폰 안에서만 AES-256-GCM으로 암호화해 저장하는 오프라인 비밀 메모장입니다.
 텍스트 메모 + 사진 첨부 + 사진 설명(캡션)을 지원하고, 메모마다 개별 비밀번호를 걸거나
 4자리 PIN 키패드·지문/얼굴 인식으로 잠금을 풉니다.
 
 - 앱 이름: **비밀메모** (한국어) · **SecretMemo** (English) · **秘密メモ** (日本語)
-- 패키지: `com.jihoon.safememo` · 버전: `1.5.2` (versionCode 15) · minSdk 33 · targetSdk 35
-- 다운로드: [`releases/SecretMemo-v1.5.2.apk`](releases/SecretMemo-v1.5.2.apk) (`72,865,209` bytes · SHA-256 `2e74e1308dc3cc10b686165a857b06e5dcbac1f417a14f7d047cfa7f1af01fe6`)
-- 직접 링크: https://github.com/reachman08/SafeMemo/raw/main/releases/SecretMemo-v1.5.2.apk
+- 패키지: `com.jihoon.safememo` · 버전: `1.5.3` (versionCode 16) · minSdk 33 · targetSdk 35
+- 다운로드: [`releases/SecretMemo-v1.5.3.apk`](releases/SecretMemo-v1.5.3.apk) (`72,865,209` bytes · SHA-256 `16e793b1947a6d88c4d9ba63cab2ab12201b12a8d7f0fb27ea966dda1e77112c`)
+- 직접 링크: https://github.com/reachman08/SafeMemo/raw/main/releases/SecretMemo-v1.5.3.apk
 - 업데이트 정보: [`releases/update.json`](releases/update.json)
 - 제목 아이콘 목록(GitHub에서 추가): [`releases/icons.json`](releases/icons.json)
 - 앱 아이콘: 노트 + 펜 + 자물쇠/열쇠 (`mipmap-anydpi-v26` 적응형 + `mipmap-*` PNG)
@@ -29,6 +29,12 @@
 
 ## 주요 기능
 
+- ➡️ **⠿ 드래그 손잡이를 카드 오른쪽으로 이동** (v1.5.3) — 사용자 요청(#15700): "이동을 할 때 사용하는 점6개를 오른쪽 으로 이동 하여 배치해서 만들어"
+  - 메모 목록 카드의 **`⠿` 6점 끌기 손잡이**를 카드 왼쪽에서 **카드 맨 오른쪽(📌 고정 버튼 오른쪽)**으로 옮겼습니다 — 터치 영역은 그대로 **40×44dp**, 누르는 즉시 끌어서 위/아래로 순서를 옮기는 `dragHandleListener(card, m.id)`·`dragCard === card` 로직도 그대로입니다
+  - 📌 버튼과 **8dp 간격**(카드 오른쪽 여백 8dp)을 두어 잘못 눌리지 않게 했고, 손잡이가 카드 왼쪽에서 빠진 만큼 **제목·아이콘·저장 날짜는 카드 왼쪽 가장자리(14dp)에 가지런히 정렬**됩니다
+  - 길게 눌러 여러 개 선택하는 모드에서는 지금처럼 손잡이를 숨깁니다(선택 체크 배지·잠긴 메모 🔒/🔑 가림 그대로)
+  - v1.5.2의 `translationY` 드래그 순서 이동 계산(`DragReorder`)은 전혀 건드리지 않았습니다. 문자열 리소스 변경 없음(4개 파일 키 343개 동일)
+
 - 🚑 **드래그 순서 이동 크래시 긴급 수정** (v1.5.2) — 사용자 신고: "길게 눌러서 이동하는 순간 꺼져버렸다" (Galaxy S25 Ultra 화면 녹화로 확인)
   - **원인**: v1.5.1 은 드래그 중 슬롯이 바뀔 때마다 `host.removeView(card)` → `host.addView(card, ...)` 로 실제 자식 순서를 바꿨습니다. 그 카드는 `cardsHost`(LinearLayout) 입장에서 바로 현재 터치 타깃이라, Android `ViewGroup.removeViewInternal()` 안의 `cancelTouchTarget(card)` 가 **ACTION_CANCEL 을 동기적으로** 카드(⠿ 손잡이)에 보냅니다 → 리스너의 ACTION_CANCEL 분기가 `dragActive == true` 를 보고 `finishCardDrag(cancelled = true)` 를 재귀 호출해 `dragViews` 를 빈 목록으로 비우고 목록을 다시 그립니다 → 제어가 `removeView` 다음 줄로 돌아와 `dragViews[i] = ...` 를 실행하면서 `IndexOutOfBoundsException` 으로 앱이 홈 화면으로 튕겼습니다 (덤으로 `cancelTouchTarget` 이 터치 타깃을 재활용해 다음 MOVE/UP 이 아예 오지 않는 문제도 있었습니다)
   - **수정**: v1.5.2 부터는 드래그 중 자식 뷰를 **전혀 떼었다 붙이지 않습니다**(터치 타깃 유지 → ACTION_CANCEL 재귀 없음). 끌고 있는 카드만 손가락을 따라 `translationY` 로 움직이고 위/아래 형제 카드들이 한 슬롯씩 비켜 주며, 목표 슬롯 인덱스는 순수 Kotlin `core/DragReorder`(`cardIndexOf` · `cardIndexOfChild` · `slotCenters` · `targetIndex` · `shiftSlots` · `moveIds` · `applyVisibleMove`)로 계산합니다. 손을 떼면(ACTION_UP) 시작 인덱스 → 목표 슬롯으로 최종 순서를 한 번만 계산해 `MemoOrder.reorderVisible` 로 반영·암호화 저장하고 `refreshList()` 로 다시 그립니다
@@ -37,7 +43,7 @@
   - core `DragReorder` + `DragReorderTest` 25개 (헤더 오프셋 매핑 · 카드 0/가운데/마지막 카드 위아래 이동 · 98개 메모 · 빈 목록/잘못된 인덱스/NaN · 비켜주기 · 최종 ID 순서 · 그룹 폴더 부분집합)
 
 - ↕️ **메모 순서를 마음대로 이동** (v1.5.1, v1.5.2 드래그 수정) — 사용자 요청: "전체에서 저장된 메모 목록 순서를 마음대로 움직일 수 있게 길게 눌러 아래로 위로 이동 시킬 수 있게 만들어"
-  - **카드 왼쪽의 `⠿` 손잡이**를 누르는 즉시 끌어 위/아래로 옮깁니다 — 왼손 엄지가 닿는 40×44dp 터치 영역, 끄는 동안 카드가 살짝 떠오르고 화면 위/아래 가장자리에서 자동 스크롤
+  - **카드 오른쪽(📌 버튼 오른쪽)의 `⠿` 손잡이**(v1.5.3에서 왼쪽 → 오른쪽으로 이동)를 누르는 즉시 끌어 위/아래로 옮깁니다 — 40×44dp 터치 영역(📌 버튼과 8dp 간격), 끄는 동안 카드가 살짝 떠오르고 화면 위/아래 가장자리에서 자동 스크롤. 손잡이가 왼쪽에서 빠진 만큼 제목·아이콘·저장 날짜는 카드 왼쪽 가장자리에 정렬됩니다
   - **카드를 길게 누르면** 살짝 들리고 진동 → 손가락을 위/아래로 `touchSlop` 넘게 움직이면 바로 **드래그 순서 이동 모드**(멀티 선택은 취소). 길게 눌렀다가 끌지 않고 떼면 예전처럼 **여러 개 선택 모드**(`🗑 삭제` · `➕ 그룹에 추가` · `📁 그룹으로 묶기`) 그대로
   - **메모를 1개만 골랐을 때** 선택 막대 위줄의 콤팩트 **`↑` / `↓`** 버튼으로 한 칸씩 옮길 수 있습니다 (`전체` 또는 📁 그룹 폴더에 2개 이상일 때만)
   - **순서 저장** — 메모 ID 순서를 `files/vault/memo_order.enc`에 **AES-256-GCM**(AAD=`memo_order`)으로 암호화해 저장합니다(디스크에 평문 ID 없음). 파일이 없거나 손상되면 기존 기본 정렬(📌 고정 → 저장 시각 최신순)로 자연스럽게 돌아갑니다
@@ -292,11 +298,12 @@ export GRADLE_USER_HOME=/workspace/.toolchain/gradle-home
   v1.5.1 사용자 지정 메모 순서(`MemoOrder`: 저장 순서 없을 때 기본 정렬(📌 고정 → 저장 시각 최신순), 사용자 지정 순서 보존·📌 고정보다 우선, 새 메모 맨 위 최신순, `normalize`/`prune` 지워진 ID·중복·잘못된 ID 정리, `move`/`moveUp`/`moveDown` 전체 목록 이동·맨 위/맨 아래·범위 보정·잘못된 이동 무시, `reorderVisible`/`moveInSubset`/`moveUpInSubset`/`moveDownInSubset` 부분집합(전체 vs 📁 그룹 폴더) 슬롯만 교환·보이지 않는 메모 자리 유지, `canonicalFullOrder`, `encode`/`decode` `MEMORD1` 왕복·손상/잘못된 ID/과대 개수 거부, AesGcm `AAD=memo_order` 결합, 잠긴 메모 잠금 상태·`MemoCardPrivacy` 가림 규칙 불변), v1.5.1 번역 규칙 보완(`TranslationPolicy.isSkippedPair`: EN→JA 만 false, EN→JA 제목/본문 그대로 · KO→JA · JA→KO · KO→EN · JA→EN · EN→KO 는 true, 한국어 제목+영어 본문 혼합 메모는 한국어 필드만 번역),
   v1.5.2 드래그 순서 이동 계산(`DragReorder`: `isCardTag`·`cardIndexOf`·`cardIndexOfChild` — host 자식 중 비카드 헤더/추가 알약을 세지 않는 카드 인덱스 매핑, `slotCenters`·`targetIndex` 가장 가까운 슬롯·경계값·NaN 보정·빈 목록 -1, `shiftSlots` 위/아래 형제가 비켜줄 슬롯 수, `moveIds` 최종 ID 순서, `applyVisibleMove` 전체/그룹 폴더 부분집합 반영), `DragReorderTest` 25개(헤더 오프셋 · 카드 0/가운데/마지막 카드 위아래 · 98개 메모 · 빈 목록/잘못된 인덱스/NaN · 비켜주기 · 이동 후 원본 불변 · 그룹 폴더 부분집합),
 - 소스: `app/src/main/java/com/jihoon/safememo/` (UI·저장소·업데이트·`PinKeypadScreen.kt`·`OnDeviceTranslatorManager.kt`), `.../core/` (순수 Kotlin 암호화/백업/잠금·키패드·빠른 묶기·스크린샷 정책·번역 정책·메모 순서·드래그 순서 계산 로직)
-- 문자열 리소스: `values`(한국어 기본) · `values-ko` · `values-en` · `values-ja` — 키 343개 동일 (v1.5.2는 문자열 변경 없음)
-- APK 크기: v1.5.1 72,848,825 bytes → **v1.5.2 72,865,209 bytes** (약 16KB 증가 — `DragReorder`·드래그 코드 수정분, 네이티브 라이브러리 변화 없음). 빌드 환경 메모리(4GB) 때문에 `testDebugUnitTest assembleDebug` 와 `lintDebug` 는 별도 실행했습니다(둘 다 성공, **단위 테스트 351개 전부 통과**, lint **0 errors**·80 warnings — 새 코드 경고 없음).
+- 문자열 리소스: `values`(한국어 기본) · `values-ko` · `values-en` · `values-ja` — 키 343개 동일 (v1.5.3은 문자열 변경 없음)
+- APK 크기: v1.5.2 72,865,209 bytes → **v1.5.3 72,865,209 bytes** (크기 동일 — 바뀐 항목은 `AndroidManifest.xml`(versionCode 16·versionName 1.5.3)과 `classes4.dex`(손잡이 배치)뿐, 네이티브 라이브러리·문자열·리소스 변화 없음). 빌드 환경 메모리(4GB) 때문에 `testDebugUnitTest assembleDebug` 와 `lintDebug` 는 별도 실행했습니다(둘 다 성공, **단위 테스트 351개 전부 통과**, lint **0 errors**·80 warnings).
 
 ## 이번 빌드에서 실기기로 아직 확인하지 못한 부분
 
+- Galaxy S25 Ultra에서 v1.5.3 손잡이 배치의 실제 모습: ① 목록 카드에서 `⠿` 6점 손잡이가 카드 맨 오른쪽(📌 버튼 오른쪽, 8dp 간격)에 세로 가운데로 보이는지 ② 카드 왼쪽의 제목·아이콘·저장 날짜가 카드 왼쪽 가장자리에 가지런히 정렬돼 보이는지 ③ 오른쪽 `⠿` 손잡이를 누르고 위/아래로 끌 때 v1.5.2처럼 카드가 손가락을 따라오고 순서가 바뀌는지 ④ 길게 눌러 여러 개 선택 모드에서는 왼쪽 ✓ 배지가 그대로이고 손잡이는 보이지 않는지 ⑤ 잠긴 메모 🔒/🔑 마스킹이 그대로인지
 - Galaxy S25 Ultra에서 v1.5.2 드래그 수정의 실제 모습: ① 목록(98개)에서 카드 왼쪽 `⠿` 손잡이를 누르고 상/하로 끌 때 **첫 슬롯 교체 순간에도 앱이 꺼지지 않고** 카드가 손가락을 따라오며 형제 카드가 비켜주는지 ② 카드를 길게 누른 뒤 끌어도 손가락을 따라오고 같은 방식으로 이동하는지(길게 눌렀다 그냥 떼면 기존 멀티 선택) ③ 맨 위 카드를 맨 아래로 / 맨 아래 카드를 맨 위로 / 가운데 끼워 넣기 · 화면 가장자리 자동 스크롤 · 📁 그룹 폴더 안에서 이동 ④ 손을 뗀 뒤 순서가 즉시 반영되고 앱을 껐다 켜도 유지되는지 ⑤ 잠긴 메모 🔒/🔑 마스킹이 그대로인지
 - Galaxy S25 Ultra에서 v1.5.1 메모 순서 이동의 나머지 모습: ① `⠿` 손잡이(40×44dp)의 터치감 ② 선택 1개일 때 선택 막대 `↑`/`↓` 버튼이 좁은 화면에서 잘리지 않고 잘 동작하는지 ③ `전체`와 📁 그룹 폴더에서 각각 기대한 자리로 옮겨지는지
 - Galaxy S25 Ultra에서 v1.5.1 영어 → 일본어 번역 건너뜀: 앱 언어를 日本語로 두고 영어 메모 제목·내용이 번역되지 않고 그대로 보이는지(한국어↔일본어·한국어→영어·일본어→영어·영어→한국어는 그대로 번역되는지)
@@ -319,6 +326,9 @@ export GRADLE_USER_HOME=/workspace/.toolchain/gradle-home
 - Galaxy S25 Ultra에서 v1.4.7 기능의 실제 모습: ① 선택 막대의 빨간 `🗑 삭제` 버튼이 좁은 화면에서 잘리지 않는지·확인 창 개수/잠긴 메모 문구·삭제 뒤 목록과 그룹 개수 갱신·`메모 N개 삭제됨` 토스트·카테고리 칩 선택 중에는 보이지 않는지 ② 편집기 제목 왼쪽 44×44 아이콘 칩과 4열 아이콘 선택 창(32개+`없음`+`↻`)·목록 카드/그룹 폴더/그룹에 추가 체크리스트의 제목 옆 아이콘(잠긴 메모 포함) ③ `GitHub 업데이트 확인`의 아이콘 새로고침 문구와 아이콘 선택 창 `↻` 동작(실제 GitHub `releases/icons.json` 내려받기)
 
 ## 버전 기록
+
+- **v1.5.3** (versionCode 16) — 사용자 요청(#15700): "이동을 할 때 사용하는 점6개를 오른쪽 으로 이동 하여 배치해서 만들어".
+  **⠿ 끌기 손잡이 오른쪽 이동**: 메모 목록 카드(`buildCard`)의 `⠿` 6점 손잡이를 카드 왼쪽에서 **카드 맨 오른쪽(📌 고정 버튼 오른쪽)**으로 옮겼습니다 — 터치 영역은 그대로 40×44dp, `dragHandleListener(card, m.id)`·`dragCard === card` 로직 그대로, 📌 버튼과 8dp 간격(카드 오른쪽 여백 8dp). 손잡이가 왼쪽에서 빠진 만큼 제목·아이콘·저장 날짜는 카드 왼쪽 가장자리(14dp)에서 시작합니다. 선택 모드 체크 배지·잠긴 메모 🔒/🔑 마스킹·v1.5.2 `translationY` 드래그 계산(`DragReorder`)은 변경 없음. 문자열 변경 없음(4개 파일 키 343개 동일), 단위 테스트 351개 전부 통과, lint 0 errors·80 warnings, APK 72,865,209 bytes(v1.5.2와 같은 크기 — `AndroidManifest.xml`과 `classes4.dex`만 변경), 같은 키스토어로 서명해 덮어쓰기 업데이트 시 메모·사진·PIN·아이콘·키패드·그룹·순서 유지.
 
 - **v1.5.2** (versionCode 15) — 긴급 수정, 사용자 신고: "길게 눌러서 이동하는 순간 꺼져버렸다" (Galaxy S25 Ultra 화면 녹화로 확인).
   **원인**: v1.5.1 은 드래그 중 슬롯이 바뀔 때마다 `host.removeView(card)` → `host.addView(card, ...)` 로 실제 자식 순서를 바꿨습니다. 그 카드는 `cardsHost`(LinearLayout) 의 현재 터치 타깃이라 Android `ViewGroup.removeViewInternal()` 안의 `cancelTouchTarget(card)` 가 **ACTION_CANCEL 을 동기 전달** → 리스너의 ACTION_CANCEL 분기가 `dragActive == true` 를 보고 `finishCardDrag(cancelled = true)` 를 재귀 호출해 `dragViews` 를 비우고 목록을 다시 그림 → `removeView` 다음 줄의 `dragViews[i] = ...` 에서 `IndexOutOfBoundsException` 으로 앱 종료(⠿ 손잡이·길게 누르기 두 경로 모두 동일).

@@ -2171,7 +2171,7 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    /** 카드 왼쪽의 ⠿ 손잡이: 누르는 즉시 끌어서 순서를 옮긴다 (왼손 엄지용 40×44dp 터치 영역) */
+    /** 카드 오른쪽의 ⠿ 손잡이(v1.5.3): 누르는 즉시 끌어서 순서를 옮긴다 (40×44dp 터치 영역) */
     @SuppressLint("ClickableViewAccessibility")
     private fun dragHandleListener(card: View, memoId: String): View.OnTouchListener {
         return View.OnTouchListener { _, ev ->
@@ -3941,19 +3941,6 @@ class MainActivity : FragmentActivity() {
         card.tag = m.id
         card.setOnTouchListener(cardGestureListener(card, m.id))
 
-        // v1.5.1: 왼손 엄지가 바로 닿는 카드 왼쪽의 끌기 손잡이(⠿) — 누르는 즉시 끌어서 위/아래로 옮긴다
-        // (길게 눌러 여러 개 선택하는 모드에서는 숨겨 ↑ ↓ 버튼과 역할이 겹치지 않게 한다)
-        if (selectionMode == null) {
-            val handle = tv("⠿", 20f, pal.textTertiary, true, Gravity.CENTER).apply {
-                contentDescription = getString(R.string.list_drag_handle_desc)
-                background = rippleBg(rounded(Color.TRANSPARENT, 10f), pal.ripple)
-                isClickable = true
-                isFocusable = true
-                setOnTouchListener(dragHandleListener(card, m.id))
-            }
-            card.addView(handle, LinearLayout.LayoutParams(dp(40), dp(44)).also { it.marginEnd = dp(4) })
-        }
-
         // v1.4.0: 선택 모드에서는 왼쪽(왼손 엄지 쪽) 가장자리에 체크 배지
         if (selecting) {
             val badge = tv(
@@ -4105,6 +4092,20 @@ class MainActivity : FragmentActivity() {
             }
         }
         card.addView(pinBtn, LinearLayout.LayoutParams(dp(44), dp(44)).also { it.marginStart = dp(4) })
+
+        // v1.5.3: 끌기 손잡이(⠿)를 카드 맨 오른쪽(📌 버튼 오른쪽)으로 옮겼다 — 누르는 즉시 끌어서 위/아래로 옮긴다
+        // (길게 눌러 여러 개 선택하는 모드에서는 숨겨 ↑ ↓ 버튼과 역할이 겹치지 않게 한다)
+        // 터치 영역은 그대로 40×44dp, 📌 버튼과는 8dp 간격(카드 오른쪽 여백 8dp)
+        if (selectionMode == null) {
+            val handle = tv("⠿", 20f, pal.textTertiary, true, Gravity.CENTER).apply {
+                contentDescription = getString(R.string.list_drag_handle_desc)
+                background = rippleBg(rounded(Color.TRANSPARENT, 10f), pal.ripple)
+                isClickable = true
+                isFocusable = true
+                setOnTouchListener(dragHandleListener(card, m.id))
+            }
+            card.addView(handle, LinearLayout.LayoutParams(dp(40), dp(44)).also { it.marginStart = dp(8) })
+        }
         return card
     }
 
