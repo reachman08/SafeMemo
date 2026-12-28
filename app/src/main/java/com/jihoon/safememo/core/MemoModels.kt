@@ -34,7 +34,13 @@ data class MemoRecord(
     /** v1.1.0+: 개별 메모 비밀번호 해시 반복 횟수. 0 이면 개별 잠금 없음 */
     val lockIterations: Int = 0,
     /** v1.1.0+: 잊었을 때 도움말 (선택). 비어 있으면 null */
-    val lockHint: String? = null
+    val lockHint: String? = null,
+    /**
+     * v1.2.0+: 개별 비밀번호의 형식 — PinKeypad.FORMAT_FOUR_DIGITS(4자리 숫자) /
+     * PinKeypad.FORMAT_LONG(긴 암호·문자) / PinKeypad.FORMAT_UNKNOWN(v1.1.0 에서 만든 비밀번호, 모름).
+     * 원문이 아니라 형식만 기록해 열 때 숫자 키패드와 문자 입력 중 알맞은 화면을 먼저 보여 준다.
+     */
+    val lockDigits: Int = PinKeypad.FORMAT_UNKNOWN
 ) {
     val photoIds: List<String> get() = photos.map { it.id }
 

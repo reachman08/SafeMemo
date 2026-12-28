@@ -310,4 +310,130 @@ class ArchiveCodecTest {
         val bad = memo1.copy(lockSalt = "s", lockHash = "h", lockIterations = -5)
         assertThrows(ArchiveFormatException::class.java) { ArchiveCodec.decodeMemo(ArchiveCodec.encodeMemo(bad)) }
     }
+
+    // ---------- v1.2.0: 비밀번호 형식(lockDigits) + v1.1.0(v2) 하위 호환 ----------
+
+    /** v1.1.0 의 옛 직렬화 형식(SMEMO2, lockDigits 없음)을 테스트에서 직접 만든다 */
+    private fun legacyWriteMemoV2Body(out: DataOutputStream, m: MemoRecord) {
+        legacyWriteString(out, m.id)
+        legacyWriteString(out, m.title)
+        legacyWriteString(out, m.body)
+        out.writeInt(m.tags.size)
+        for (t in m.tags) legacyWriteString(out, t)
+        out.writeBoolean(m.pinned)
+        out.writeBoolean(m.isSecret)
+        out.writeLong(m.createdAt)
+        out.writeLong(m.updatedAt)
+        out.writeInt(m.photos.size)
+        for (p in m.photos) {
+            legacyWriteString(out, p.id)
+            legacyWriteString(out, p.fileName)
+            legacyWriteString(out, p.caption)
+        }
+        var flags = 0
+        if (m.lockSalt != null) flags = flags or 1
+        if (m.lockHash != null) flags = flags or 2
+        if (m.lockHint != null) flags = flags or 4
+        out.writeInt(flags)
+        if (m.lockSalt != null) legacyWriteString(out, m.lockSalt)
+        if (m.lockHash != null) legacyWriteString(out, m.lockHash)
+        out.writeInt(m.lockIterations)
+        if (m.lockHint != null) legacyWriteString(out, m.lockHint)
+    }
+
+    private fun legacyEncodeMemoV2(m: MemoRecord): ByteArray {
+        val baos = ByteArrayOutputStream()
+        DataOutputStream(baos).use { out ->
+            out.write("SMEMO2".toByteArray(StandardCharsets.US_ASCII))
+            legacyWriteMemoV2Body(out, m)
+        }
+        return baos.toByteArray()
+    }
+
+    private fun legacyEncodeArchiveV2(memos: List<MemoRecord>, photos: List<ArchivePhoto>): ByteArray {
+        val baos = ByteArrayOutputStream()
+        DataOutputStream(baos).use { out ->
+            out.write("SMEMOAR2".toByteArray(StandardCharsets.US_ASCII))
+            out.writeInt(memos.size)
+            for (m in memos) legacyWriteMemoV2Body(out, m)
+            out.writeInt(photos.size)
+            for (p in photos) {
+                legacyWriteString(out, p.id)
+                legacyWriteString(out, p.fileName)
+                legacyWriteString(out, p.caption)
+                out.writeInt(p.bytes.size)
+                out.write(p.bytes)
+            }
+        }
+        return baos.toByteArray()
+    }
+
+    @Test
+    fun memoCodec_roundTrip_lockDigitsFourAndLong() {
+        val four = lockedMemo().copy(lockDigits = PinKeypad.FORMAT_FOUR_DIGITS)
+        val decodedFour = ArchiveCodec.decodeMemo(ArchiveCodec.encodeMemo(four))
+        assertEquals(four, decodedFour)
+        assertEquals(PinKeypad.FORMAT_FOUR_DIGITS, decodedFour.lockDigits)
+
+        val long = lockedMemo().copy(lockDigits = PinKeypad.FORMAT_LONG)
+        val decodedLong = ArchiveCodec.decodeMemo(ArchiveCodec.encodeMemo(long))
+        assertEquals(long, decodedLong)
+        assertEquals(PinKeypad.FORMAT_LONG, decodedLong.lockDigits)
+
+        val unknown = memo1.copy(lockDigits = PinKeypad.FORMAT_UNKNOWN)
+        assertEquals(PinKeypad.FORMAT_UNKNOWN, ArchiveCodec.decodeMemo(ArchiveCodec.encodeMemo(unknown)).lockDigits)
+    }
+
+    @Test
+    fun memoCodec_legacyV2Bytes_stillDecodeWithUnknownLockDigits() {
+        val locked = lockedMemo().copy(lockDigits = PinKeypad.FORMAT_FOUR_DIGITS)
+        val decoded = ArchiveCodec.decodeMemo(legacyEncodeMemoV2(locked))
+        assertEquals(locked.lockSalt, decoded.lockSalt)
+        assertEquals(locked.lockHash, decoded.lockHash)
+        assertEquals(120_000, decoded.lockIterations)
+        assertEquals("우리 집 강아지 이름", decoded.lockHint)
+        // v1.1.0 파일에는 형식 정보가 없으므로 '모름'
+        assertEquals(PinKeypad.FORMAT_UNKNOWN, decoded.lockDigits)
+        assertEquals(locked.copy(lockDigits = PinKeypad.FORMAT_UNKNOWN), decoded)
+    }
+
+    @Test
+    fun archiveCodec_legacyV2Bytes_stillDecode() {
+        val locked = lockedMemo()
+        val photos = listOf(ArchivePhoto("p1", "a.jpg", "설명", byteArrayOf(4, 5, 6)))
+        val decoded = ArchiveCodec.decodeArchive(legacyEncodeArchiveV2(listOf(locked, memo2), photos))
+        assertEquals(listOf(locked, memo2), decoded.memos)
+        assertTrue(decoded.memos[0].hasIndividualLock)
+        assertEquals(PinKeypad.FORMAT_UNKNOWN, decoded.memos[0].lockDigits)
+        assertArrayEquals(byteArrayOf(4, 5, 6), decoded.photos[0].bytes)
+    }
+
+    @Test
+    fun archiveCodec_roundTrip_lockDigitsWithPhotos() {
+        val four = lockedMemo().copy(lockDigits = PinKeypad.FORMAT_FOUR_DIGITS)
+        val long = lockedMemo().copy(id = "44444444-4444-4444-4444-444444444444", lockDigits = PinKeypad.FORMAT_LONG)
+        val archive = ArchiveData(
+            listOf(four, long, memo2),
+            listOf(ArchivePhoto("p1", "a.jpg", "설명", byteArrayOf(1, 2)))
+        )
+        val decoded = ArchiveCodec.decodeArchive(ArchiveCodec.encodeArchive(archive))
+        assertEquals(archive.memos, decoded.memos)
+        assertEquals(PinKeypad.FORMAT_FOUR_DIGITS, decoded.memos[0].lockDigits)
+        assertEquals(PinKeypad.FORMAT_LONG, decoded.memos[1].lockDigits)
+        assertEquals(PinKeypad.FORMAT_UNKNOWN, decoded.memos[2].lockDigits)
+    }
+
+    @Test
+    fun memoCodec_outOfRangeLockDigits_rejected() {
+        assertThrows(ArchiveFormatException::class.java) {
+            ArchiveCodec.encodeMemo(memo1.copy(lockDigits = 99))
+        }
+        assertThrows(ArchiveFormatException::class.java) {
+            ArchiveCodec.encodeMemo(memo1.copy(lockDigits = -2))
+        }
+        // 마지막 4바이트(lockDigits)를 범위 밖 값으로 바꿔치기하면 디코딩을 거부한다
+        val bytes = ArchiveCodec.encodeMemo(lockedMemo().copy(lockDigits = PinKeypad.FORMAT_FOUR_DIGITS))
+        bytes[bytes.size - 1] = 99
+        assertThrows(ArchiveFormatException::class.java) { ArchiveCodec.decodeMemo(bytes) }
+    }
 }

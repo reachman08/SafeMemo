@@ -16,7 +16,7 @@
     <string name="key_confirm">확인</string>
     <string name="lock_secure_note">이 휴대폰 안에서만 AES-256으로 암호화됩니다</string>
     <string name="setup_pin_title">새 PIN 만들기</string>
-    <string name="setup_pin_desc1">앱을 열 때 사용할 4~6자리 숫자 PIN을 정해 주세요.</string>
+    <string name="setup_pin_desc1">앱을 열 때 사용할 4자리 숫자 PIN을 정해 주세요.</string>
     <string name="setup_pin_desc2">확인을 위해 같은 PIN을 한 번 더 입력하세요.</string>
     <string name="setup_pin_mismatch">PIN이 일치하지 않습니다. 처음부터 다시 입력하세요.</string>
     <string name="setup_pin_saved">PIN이 설정되었습니다</string>
@@ -25,7 +25,7 @@
     <string name="action_save">저장</string>
     <string name="pinchange_title">PIN 변경</string>
     <string name="pinchange_current">현재 PIN을 입력하세요</string>
-    <string name="pinchange_new">새 PIN을 입력하세요 (4~6자리)</string>
+    <string name="pinchange_new">새 PIN을 입력하세요 (4자리)</string>
     <string name="pinchange_confirm">새 PIN을 한 번 더 입력하세요</string>
     <string name="pinchange_done">PIN이 변경되었습니다</string>
     <string name="list_search_hint">검색 (제목 · 내용 · 태그)</string>
@@ -182,7 +182,7 @@
     <string name="settings_master_pin_create">앱 기본 PIN 만들기</string>
     <string name="settings_master_pin_none">없음</string>
     <string name="pin_create_title">앱 기본 PIN 만들기</string>
-    <string name="pin_create_desc">비밀 메모와 잠긴 메모를 열 때 쓰는 4~6자리 숫자 PIN입니다. 잊지 않게 기억해 주세요.</string>
+    <string name="pin_create_desc">비밀 메모와 잠긴 메모를 열 때 쓰는 4자리 숫자 PIN입니다. 잊지 않게 기억해 주세요.</string>
     <string name="pin_create_new_hint">PIN (4~6자리)</string>
     <string name="pin_create_confirm_hint">PIN 한 번 더</string>
     <string name="pin_create_invalid">4~6자리 숫자로 입력하세요.</string>
@@ -234,6 +234,17 @@
     <string name="editor_memo_lock_removed">개별 비밀번호를 해제했습니다. 저장을 누르면 적용됩니다.</string>
     <string name="editor_memo_lock_verify_first">먼저 현재 비밀번호·앱 기본 PIN·지문 중 하나로 확인합니다.</string>
     <string name="editor_secret_need_pin_title">앱 기본 PIN이 필요합니다</string>
-    <string name="editor_secret_need_pin_msg">비밀 메모를 나중에 열려면 앱 기본 PIN(4~6자리)이 필요합니다. 지금 만들까요?</string>
+    <string name="editor_secret_need_pin_msg">비밀 메모를 나중에 열려면 앱 기본 PIN(4자리)이 필요합니다. 지금 만들까요?</string>
     <string name="editor_secret_need_pin_confirm">지금 만들기</string>
+    <!-- v1.2.0: 자동 확인 4자리 PIN 키패드 -->
+    <string name="pin_prompt">비밀메모 암호를 입력해주세요.</string>
+    <string name="pin_prompt_new">새 4자리 암호를 입력해주세요.</string>
+    <string name="pin_prompt_confirm">한 번 더 입력해주세요.</string>
+    <string name="pin_bio_pill">👆 지문으로 열기</string>
+    <string name="pin_long_fallback">긴 암호/문자 입력</string>
+    <string name="pin_key_delete">삭제</string>
+    <string name="pin_key_clear">전체 지움</string>
+    <string name="pin_hint_dialog_title">힌트 남기기 (선택)</string>
+    <string name="pin_hint_skip">건너뛰기</string>
+    <string name="pin_enter_required">암호를 입력해주세요.</string>
 </resources>

@@ -16,7 +16,7 @@
     <string name="key_confirm">OK</string>
     <string name="lock_secure_note">Encrypted with AES-256 on this phone only</string>
     <string name="setup_pin_title">Create a new PIN</string>
-    <string name="setup_pin_desc1">Choose a 4–6 digit numeric PIN to open the app.</string>
+    <string name="setup_pin_desc1">Choose a 4-digit numeric PIN to open the app.</string>
     <string name="setup_pin_desc2">Enter the same PIN again to confirm.</string>
     <string name="setup_pin_mismatch">PINs do not match. Please start over.</string>
     <string name="setup_pin_saved">PIN has been set</string>
@@ -25,7 +25,7 @@
     <string name="action_save">Save</string>
     <string name="pinchange_title">Change PIN</string>
     <string name="pinchange_current">Enter your current PIN</string>
-    <string name="pinchange_new">Enter a new PIN (4–6 digits)</string>
+    <string name="pinchange_new">Enter a new PIN (4 digits)</string>
     <string name="pinchange_confirm">Enter the new PIN again</string>
     <string name="pinchange_done">PIN changed</string>
     <string name="list_search_hint">Search (title · content · tag)</string>
@@ -182,7 +182,7 @@
     <string name="settings_master_pin_create">Create app PIN</string>
     <string name="settings_master_pin_none">None</string>
     <string name="pin_create_title">Create app PIN</string>
-    <string name="pin_create_desc">A 4–6 digit PIN used to open secret and locked memos. Please remember it.</string>
+    <string name="pin_create_desc">A 4-digit PIN used to open secret and locked memos. Please remember it.</string>
     <string name="pin_create_new_hint">PIN (4–6 digits)</string>
     <string name="pin_create_confirm_hint">Repeat PIN</string>
     <string name="pin_create_invalid">Enter 4–6 digits.</string>
@@ -234,6 +234,17 @@
     <string name="editor_memo_lock_removed">Memo password removed. Tap Save to apply.</string>
     <string name="editor_memo_lock_verify_first">First confirm with the current password, app PIN, or fingerprint.</string>
     <string name="editor_secret_need_pin_title">App PIN needed</string>
-    <string name="editor_secret_need_pin_msg">To open a secret memo later you need an app PIN (4–6 digits). Create one now?</string>
+    <string name="editor_secret_need_pin_msg">To open a secret memo later you need an app PIN (4 digits). Create one now?</string>
     <string name="editor_secret_need_pin_confirm">Create now</string>
+    <!-- v1.2.0: 자동 확인 4자리 PIN 키패드 -->
+    <string name="pin_prompt">Enter your SecretMemo PIN.</string>
+    <string name="pin_prompt_new">Enter a new 4-digit PIN.</string>
+    <string name="pin_prompt_confirm">Enter it again to confirm.</string>
+    <string name="pin_bio_pill">👆 Open with fingerprint</string>
+    <string name="pin_long_fallback">Enter a longer password</string>
+    <string name="pin_key_delete">Delete</string>
+    <string name="pin_key_clear">Clear all</string>
+    <string name="pin_hint_dialog_title">Add a hint (optional)</string>
+    <string name="pin_hint_skip">Skip</string>
+    <string name="pin_enter_required">Please enter your password.</string>
 </resources>

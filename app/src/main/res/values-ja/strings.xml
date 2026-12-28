@@ -16,7 +16,7 @@
     <string name="key_confirm">確認</string>
     <string name="lock_secure_note">このスマホの中だけでAES-256暗号化</string>
     <string name="setup_pin_title">新しいPINを作成</string>
-    <string name="setup_pin_desc1">アプリを開くときに使う4〜6桁の数字PINを決めてください。</string>
+    <string name="setup_pin_desc1">アプリを開くときに使う4桁の数字PINを決めてください。</string>
     <string name="setup_pin_desc2">確認のため、同じPINをもう一度入力してください。</string>
     <string name="setup_pin_mismatch">PINが一致しません。最初からやり直してください。</string>
     <string name="setup_pin_saved">PINを設定しました</string>
@@ -25,7 +25,7 @@
     <string name="action_save">保存</string>
     <string name="pinchange_title">PIN変更</string>
     <string name="pinchange_current">現在のPINを入力してください</string>
-    <string name="pinchange_new">新しいPINを入力してください（4〜6桁）</string>
+    <string name="pinchange_new">新しいPINを入力してください（4桁）</string>
     <string name="pinchange_confirm">新しいPINをもう一度入力してください</string>
     <string name="pinchange_done">PINを変更しました</string>
     <string name="list_search_hint">検索（タイトル・内容・タグ）</string>
@@ -182,7 +182,7 @@
     <string name="settings_master_pin_create">アプリの基本PINを作る</string>
     <string name="settings_master_pin_none">なし</string>
     <string name="pin_create_title">アプリの基本PINを作る</string>
-    <string name="pin_create_desc">秘密メモやロックされたメモを開くときに使う4〜6桁の数字PINです。忘れないようにしてください。</string>
+    <string name="pin_create_desc">秘密メモやロックされたメモを開くときに使う4桁の数字PINです。忘れないようにしてください。</string>
     <string name="pin_create_new_hint">PIN（4〜6桁）</string>
     <string name="pin_create_confirm_hint">PIN もう一度</string>
     <string name="pin_create_invalid">4〜6桁の数字で入力してください。</string>
@@ -234,6 +234,17 @@
     <string name="editor_memo_lock_removed">個別パスワードを解除しました。保存を押すと適用されます。</string>
     <string name="editor_memo_lock_verify_first">まず現在のパスワード・アプリの基本PIN・指紋のいずれかで確認します。</string>
     <string name="editor_secret_need_pin_title">アプリの基本PINが必要です</string>
-    <string name="editor_secret_need_pin_msg">秘密メモをあとで開くにはアプリの基本PIN（4〜6桁）が必要です。今作りますか？</string>
+    <string name="editor_secret_need_pin_msg">秘密メモをあとで開くにはアプリの基本PIN（4桁）が必要です。今作りますか？</string>
     <string name="editor_secret_need_pin_confirm">今作る</string>
+    <!-- v1.2.0: 자동 확인 4자리 PIN 키패드 -->
+    <string name="pin_prompt">秘密メモの暗証番号を入力してください。</string>
+    <string name="pin_prompt_new">新しい4桁の暗証番号を入力してください。</string>
+    <string name="pin_prompt_confirm">確認のためもう一度入力してください。</string>
+    <string name="pin_bio_pill">👆 指紋で開く</string>
+    <string name="pin_long_fallback">長いパスワードを入力</string>
+    <string name="pin_key_delete">削除</string>
+    <string name="pin_key_clear">全消去</string>
+    <string name="pin_hint_dialog_title">ヒントを残す（任意）</string>
+    <string name="pin_hint_skip">スキップ</string>
+    <string name="pin_enter_required">暗証番号を入力してください。</string>
 </resources>

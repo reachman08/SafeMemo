@@ -48,6 +48,7 @@ import com.jihoon.safememo.core.MemoLock
 import com.jihoon.safememo.core.MemoRecord
 import com.jihoon.safememo.core.PhotoRef
 import com.jihoon.safememo.core.PinHasher
+import com.jihoon.safememo.core.PinKeypad
 import com.jihoon.safememo.core.UpdateSecurity
 import com.jihoon.safememo.core.WrongBackupPasswordException
 import java.io.ByteArrayOutputStream
@@ -160,7 +161,9 @@ class MainActivity : FragmentActivity() {
         var lockSalt: String? = null,
         var lockHash: String? = null,
         var lockIterations: Int = 0,
-        var lockHint: String? = null
+        var lockHint: String? = null,
+        // v1.2.0 비밀번호 형식 (PinKeypad.FORMAT_FOUR_DIGITS / FORMAT_LONG / FORMAT_UNKNOWN)
+        var lockDigits: Int = PinKeypad.FORMAT_UNKNOWN
     )
 
     private var draft: Draft? = null
@@ -185,7 +188,13 @@ class MainActivity : FragmentActivity() {
     private var viewerToken = 0
 
     // PIN 설정 임시값
-    private var setupFirstPin: String? = null
+    private val pinSetupFlow = PinKeypad.SetupFlow()
+
+    // v1.2.0 전체 화면 PIN 키패드 상태
+    private var activePinController: PinKeypadController? = null
+    private var modalPinActive = false
+    private var modalPinCancel: (() -> Unit)? = null
+    private var activeLongDialog: LongPinDialog? = null
 
     // 백업/업데이트 대기 상태
     private var pendingBackupPassword: CharArray? = null
@@ -312,6 +321,16 @@ class MainActivity : FragmentActivity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (modalPinActive) {
+            val cancel = modalPinCancel
+            modalPinActive = false
+            modalPinCancel = null
+            activePinController = null
+            activeLongDialog?.dismissSilently()
+            activeLongDialog = null
+            if (cancel != null) cancel() else showList()
+            return
+        }
         when (currentScreen) {
             SCREEN_EDITOR -> requestEditorBack()
             SCREEN_VIEWER -> closeViewer()
@@ -374,7 +393,10 @@ class MainActivity : FragmentActivity() {
 
     private fun track(dialog: AlertDialog): AlertDialog {
         shownDialogs.add(dialog)
-        dialog.setOnDismissListener { shownDialogs.remove(dialog) }
+        dialog.setOnDismissListener {
+            shownDialogs.remove(dialog)
+            if (activeLongDialog?.dialog === dialog) activeLongDialog = null
+        }
         return dialog
     }
 
@@ -473,6 +495,8 @@ class MainActivity : FragmentActivity() {
         memos.clear()
         clearThumbCache()
         recycleViewerBitmap()
+        activeLongDialog = null
+        clearModalPinState()
         dismissAllDialogs()
         pendingBackupPassword = null
         pendingImportBytes = null
@@ -522,256 +546,225 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private inner class PinScreen(
-        val view: View,
-        val setError: (String?) -> Unit,
-        val resetInput: () -> Unit,
-        val setBusy: (Boolean) -> Unit
-    )
+    // ---------------------------------------------------------------- PIN keypad helpers (v1.2.0)
 
-    private fun buildPinEntryScreen(
-        heading: String,
-        desc: String,
-        confirmLabel: String,
-        showBiometric: Boolean,
-        errorMessage: String? = null,
-        footerNote: String? = null,
-        onBack: (() -> Unit)? = null,
-        onBiometric: (() -> Unit)? = null,
-        onSubmit: (String) -> Unit
-    ): PinScreen {
-        val input = StringBuilder()
-        var busy = false
-
-        val scroll = ScrollView(this).apply { isFillViewport = true; setBackgroundColor(pal.bg) }
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setBackgroundColor(pal.bg)
-            setPadding(dp(22), dp(8), dp(22), dp(14))
-        }
-
-        if (onBack != null) {
-            val back = btn(
-                "← " + getString(R.string.common_back),
-                rippleBg(rounded(pal.surface2, 12f, pal.border, 1f), pal.ripple),
-                pal.text, 15f, 44
-            ).apply { setPadding(dp(14), 0, dp(14), 0); setOnClickListener { onBack() } }
-            root.addView(back, lpWrap().also { it.gravity = Gravity.START })
-        }
-
-        val headingView = tv(heading, 25f, pal.text, true, Gravity.CENTER)
-        root.addView(headingView, lpMatch().also { it.topMargin = if (onBack != null) dp(2) else dp(16) })
-        val descView = tv(desc, 16f, pal.textSecondary, false, Gravity.CENTER).apply { setLineSpacing(0f, 1.2f) }
-        root.addView(descView, lpMatch().also { it.topMargin = dp(8) })
-
-        val dotsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        val dots = (0 until 6).map {
-            TextView(this).apply {
-                textSize = 23f
-                text = "○"
-                setTextColor(pal.textTertiary)
-                gravity = Gravity.CENTER
-            }
-        }
-        dots.forEach { dotsRow.addView(it, LinearLayout.LayoutParams(dp(34), WRAP)) }
-        root.addView(dotsRow, lpMatch().also { it.topMargin = dp(12) })
-
-        val errorView = tv(errorMessage ?: "", 15f, pal.danger, true, Gravity.CENTER)
-        errorView.visibility = if (errorMessage != null) View.VISIBLE else View.INVISIBLE
-        errorView.minHeight = dp(24)
-        root.addView(errorView, lpMatch().also { it.topMargin = dp(4) })
-
-        lateinit var confirm: TextView
-        val keypadButtons = mutableListOf<TextView>()
-
-        fun refresh() {
-            for (i in dots.indices) {
-                val filled = i < input.length
-                dots[i].text = if (filled) "●" else "○"
-                dots[i].setTextColor(if (filled) pal.accent else pal.textTertiary)
-            }
-            val enabled = !busy && input.length in 4..6
-            confirm.isEnabled = enabled
-            confirm.alpha = if (enabled) 1f else 0.35f
-        }
-
-        fun submit() {
-            if (busy) return
-            if (input.length !in 4..6) return
-            onSubmit(input.toString())
-        }
-
-        fun addDigit(d: Char) {
-            if (busy) return
-            if (input.length >= 6) return
-            input.append(d)
-            refresh()
-            if (input.length == 6) submit()
-        }
-
-        fun keyBtn(label: String, bgColor: Int = pal.surface, textColor: Int = pal.text, size: Float = 24f): TextView =
-            tv(label, size, textColor, true, Gravity.CENTER).apply {
-                background = rippleBg(rounded(bgColor, 16f, pal.border, 1f), pal.ripple)
-                isClickable = true
-                isFocusable = true
-            }
-
-        val keypad = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val rows = listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"))
-        for (row in rows) {
-            val rowL = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for (k in row) {
-                val b = keyBtn(k)
-                b.setOnClickListener { addDigit(k[0]) }
-                rowL.addView(b, LinearLayout.LayoutParams(0, dp(58), 1f).also { it.setMargins(dp(4), dp(4), dp(4), dp(4)) })
-                keypadButtons.add(b)
-            }
-            keypad.addView(rowL)
-        }
-        val lastRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val bioBtn = keyBtn(if (showBiometric) "👆" else "", if (showBiometric) pal.surface2 else pal.bg, pal.accent, 22f)
-        if (showBiometric && onBiometric != null) {
-            bioBtn.contentDescription = getString(R.string.lock_biometric_button)
-            bioBtn.setOnClickListener { if (!busy) onBiometric() }
-        } else {
-            bioBtn.isClickable = false
-            bioBtn.background = null
-        }
-        lastRow.addView(bioBtn, LinearLayout.LayoutParams(0, dp(58), 1f).also { it.setMargins(dp(4), dp(4), dp(4), dp(4)) })
-        val zero = keyBtn("0")
-        zero.setOnClickListener { addDigit('0') }
-        lastRow.addView(zero, LinearLayout.LayoutParams(0, dp(58), 1f).also { it.setMargins(dp(4), dp(4), dp(4), dp(4)) })
-        keypadButtons.add(zero)
-        val del = keyBtn("⌫", pal.surface2, pal.textSecondary, 20f).apply {
-            contentDescription = getString(R.string.key_backspace)
-            setOnClickListener {
-                if (!busy && input.isNotEmpty()) {
-                    input.deleteCharAt(input.length - 1)
-                    refresh()
-                }
-            }
-        }
-        lastRow.addView(del, LinearLayout.LayoutParams(0, dp(58), 1f).also { it.setMargins(dp(4), dp(4), dp(4), dp(4)) })
-        keypadButtons.add(del)
-        keypad.addView(lastRow)
-        root.addView(keypad, lpMatch().also { it.topMargin = dp(6) })
-
-        confirm = btn(
-            confirmLabel,
-            rippleBg(rounded(pal.accent, 16f), rippleOnAccent()),
-            pal.onAccent, 18f, 54
-        ).apply { setOnClickListener { submit() } }
-        root.addView(confirm, lpMatch(dp(54)).also { it.topMargin = dp(8) })
-
-        if (footerNote != null) {
-            val note = tv(footerNote, 13f, pal.textTertiary, false, Gravity.CENTER).apply { setLineSpacing(0f, 1.2f) }
-            root.addView(note, lpMatch().also { it.topMargin = dp(10) })
-        }
-
-        scroll.addView(root, ViewGroup.LayoutParams(MATCH, WRAP))
-        refresh()
-
-        return PinScreen(
-            view = scroll,
-            setError = { msg ->
-                errorView.text = msg ?: ""
-                errorView.visibility = if (msg.isNullOrEmpty()) View.INVISIBLE else View.VISIBLE
-            },
-            resetInput = {
-                input.clear()
-                refresh()
-            },
-            setBusy = { b ->
-                busy = b
-                for (k in keypadButtons) {
-                    k.isEnabled = !b
-                    k.alpha = if (b) 0.4f else 1f
-                }
-                refresh()
-            }
-        )
+    private fun clearModalPinState() {
+        activePinController = null
+        modalPinActive = false
+        modalPinCancel = null
     }
+
+    private fun presentPinScreen(controller: PinKeypadController, modalCancel: (() -> Unit)? = null) {
+        activePinController = controller
+        modalPinActive = modalCancel != null
+        modalPinCancel = modalCancel
+        screenHost.removeAllViews()
+        screenHost.addView(controller.view, FrameLayout.LayoutParams(MATCH, MATCH))
+    }
+
+    private fun keypad(opts: PinKeypadOptions): PinKeypadController = buildPinKeypadScreen(this, pal, opts)
+
+    /**
+     * 예전 5~6자리 PIN · 4자리 숫자가 아닌 비밀번호를 입력하는 대체 대화상자.
+     * 확인 버튼이 있는 일반 입력란이다 — 숫자 키패드 화면의 '긴 암호/문자 입력' 링크로만 열린다.
+     */
+    private fun showLongPinDialog(
+        title: String,
+        desc: String,
+        hint: String,
+        numeric: Boolean,
+        errorMessage: String? = null,
+        onSubmit: (String, LongPinDialog) -> Unit
+    ): LongPinDialog {
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(8), dp(22), dp(4))
+        }
+        col.addView(tv(desc, 14f, pal.textSecondary).apply { setLineSpacing(0f, 1.2f) }, lpMatch())
+        val rowPair = buildPasswordRow(hint, numeric)
+        col.addView(rowPair.first, lpMatch().also { it.topMargin = dp(12) })
+        val errorView = tv(errorMessage.orEmpty(), 13.5f, pal.danger, true).apply {
+            visibility = if (errorMessage.isNullOrEmpty()) View.INVISIBLE else View.VISIBLE
+        }
+        col.addView(errorView, lpMatch().also { it.topMargin = dp(8) })
+        val dlg = AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(col)
+            .setPositiveButton(R.string.key_confirm, null)
+            .setNegativeButton(R.string.common_cancel, null)
+            .create()
+        val handle = LongPinDialog(dlg, rowPair.second, errorView)
+        dlg.setOnShowListener {
+            val okBtn = dlg.getButton(AlertDialog.BUTTON_POSITIVE)
+            handle.okButton = okBtn
+            okBtn.setOnClickListener {
+                if (handle.busy) return@setOnClickListener
+                val input = rowPair.second.text.toString()
+                if (input.isEmpty()) {
+                    handle.showError(getString(R.string.pin_enter_required))
+                } else {
+                    handle.clearError()
+                    onSubmit(input, handle)
+                }
+            }
+        }
+        dlg.setOnCancelListener {
+            if (activeLongDialog === handle) activeLongDialog = null
+        }
+        dlg.show()
+        track(dlg)
+        activeLongDialog = handle
+        return handle
+    }
+
+    /** 열 때 확인된 비밀번호 형식(4자리 숫자 / 긴·문자)을 메모에 기록해 다음부터 알맞은 입력 화면을 먼저 보여 준다 */
+    private fun rememberMemoLockFormat(m: MemoRecord, format: Int) {
+        if (m.lockDigits == format) return
+        val updated = m.copy(lockDigits = format)
+        val idx = memos.indexOfFirst { it.id == m.id }
+        if (idx >= 0) memos[idx] = updated
+        worker.execute {
+            try {
+                vault.saveMemo(updated)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- lock (v1.2.0 숫자만 누르면 바로 확인)
 
     private fun showLockScreen(autoBiometric: Boolean) {
         currentScreen = SCREEN_LOCK
-        screenHost.removeAllViews()
+        clearModalPinState()
+        activeLongDialog?.dismissSilently()
+        activeLongDialog = null
         val stored = PinHasher.decode(prefs.pinHash)
         if (stored == null) {
             showPinSetup(1, null)
             return
         }
         val canBio = prefs.biometricEnabled && BiometricHelper.canAuthenticate(this)
-        var holder: PinScreen? = null
-        val screen = buildPinEntryScreen(
-            heading = "🔒 " + getString(R.string.app_name),
-            desc = getString(R.string.lock_enter_pin),
-            confirmLabel = getString(R.string.key_confirm),
-            showBiometric = canBio,
-            footerNote = getString(R.string.lock_secure_note),
-            onBack = null,
-            onBiometric = { launchBiometricFromLock() }
-        ) { pin ->
-            verifyLockPin(pin, stored, holder!!)
+        val fmt = prefs.pinFormat
+        lateinit var controller: PinKeypadController
+
+        fun openLong() {
+            if (activePinController !== controller) return
+            if (SystemClock.elapsedRealtime() < lockUntil) return
+            showLongPinDialog(
+                title = getString(R.string.app_name),
+                desc = getString(R.string.memo_unlock_desc_master),
+                hint = getString(R.string.memo_unlock_master_hint),
+                numeric = true,
+                onSubmit = { input, dlg ->
+                    if (SystemClock.elapsedRealtime() < lockUntil) {
+                        dlg.dismissSilently()
+                    } else if (!PinHasher.isValidPin(input)) {
+                        dlg.showError(getString(R.string.pin_create_invalid))
+                    } else {
+                        dlg.clearError()
+                        dlg.setBusy(true)
+                        worker.execute {
+                            val ok = PinHasher.verify(input, stored)
+                            main.post {
+                                if (currentScreen != SCREEN_LOCK || activePinController !== controller) {
+                                    dlg.dismissSilently()
+                                    return@post
+                                }
+                                if (ok) {
+                                    dlg.dismiss()
+                                    failCount = 0
+                                    prefs.pinFormat = PinKeypad.formatOf(input)
+                                    controller.setBusy(false)
+                                    controller.resetInput()
+                                    unlockAndShowList()
+                                } else {
+                                    onLockAttemptFailed(controller, dlg)
+                                }
+                            }
+                        }
+                    }
+                }
+            )
         }
-        holder = screen
-        screenHost.addView(screen.view)
+
+        val c = keypad(
+            PinKeypadOptions(
+                title = getString(R.string.app_name),
+                prompt = getString(R.string.pin_prompt),
+                onCancel = null,
+                showBiometric = canBio,
+                onBiometric = { launchBiometricFromLock() },
+                showLongFallback = PinKeypad.showsLongFallback(fmt),
+                longFallbackLabel = getString(R.string.pin_long_fallback),
+                onLongFallback = { openLong() },
+                footerNote = getString(R.string.lock_secure_note),
+                onSubmit = { pin -> verifyLockPin(pin, stored, controller) }
+            )
+        )
+        controller = c
+        presentPinScreen(c)
         if (autoBiometric && canBio) pendingAutoBiometric = true
+        if (fmt == PinKeypad.FORMAT_LONG) main.post { if (activePinController === c) openLong() }
     }
 
-    private fun verifyLockPin(pin: String, stored: PinHasher.StoredPin, screen: PinScreen) {
+    private fun verifyLockPin(pin: String, stored: PinHasher.StoredPin, screen: PinKeypadController) {
         if (SystemClock.elapsedRealtime() < lockUntil) {
             screen.resetInput()
             return
         }
-        screen.setError(null)
+        screen.setErrorText(null)
         screen.setBusy(true)
         worker.execute {
             val ok = PinHasher.verify(pin, stored)
             main.post {
-                if (currentScreen != SCREEN_LOCK) return@post
+                if (currentScreen != SCREEN_LOCK || activePinController !== screen) return@post
                 if (ok) {
                     failCount = 0
+                    prefs.pinFormat = PinKeypad.FORMAT_FOUR_DIGITS
                     screen.setBusy(false)
                     screen.resetInput()
                     unlockAndShowList()
                 } else {
-                    failCount++
-                    screen.resetInput()
-                    screen.setBusy(false)
-                    if (failCount >= MAX_ATTEMPTS) {
-                        failCount = 0
-                        lockUntil = SystemClock.elapsedRealtime() + LOCKOUT_MS
-                        startLockoutCountdown(screen)
-                    } else {
-                        screen.setError(getString(R.string.lock_wrong_pin))
-                    }
+                    onLockAttemptFailed(screen, null)
                 }
             }
         }
     }
 
-    private fun startLockoutCountdown(screen: PinScreen) {
+    private fun onLockAttemptFailed(screen: PinKeypadController, longDlg: LongPinDialog?) {
+        failCount++
+        if (failCount >= MAX_ATTEMPTS) {
+            failCount = 0
+            lockUntil = SystemClock.elapsedRealtime() + LOCKOUT_MS
+            longDlg?.dismissSilently()
+            startLockoutCountdown(screen)
+        } else if (longDlg != null) {
+            longDlg.showError(getString(R.string.lock_wrong_pin))
+        } else {
+            screen.showError(getString(R.string.lock_wrong_pin))
+        }
+    }
+
+    private fun startLockoutCountdown(screen: PinKeypadController) {
         screen.setBusy(true)
         screen.resetInput()
         val tick = object : Runnable {
             override fun run() {
-                if (currentScreen != SCREEN_LOCK) return
+                if (currentScreen != SCREEN_LOCK || activePinController !== screen) return
                 val remainMs = lockUntil - SystemClock.elapsedRealtime()
                 if (remainMs <= 0) {
-                    screen.setError(null)
+                    screen.setErrorText(null)
                     screen.setBusy(false)
                     screen.resetInput()
                     return
                 }
                 val sec = ceil(remainMs / 1000.0).toInt().coerceAtLeast(1)
-                screen.setError(getString(R.string.lock_too_many_attempts, sec))
+                screen.setErrorText(getString(R.string.lock_too_many_attempts, sec))
                 main.postDelayed(this, 250)
             }
         }
         main.post(tick)
     }
-
     // ---------------------------------------------------------------- biometric
 
     private fun launchBiometricFromLock() {
@@ -837,127 +830,165 @@ class MainActivity : FragmentActivity() {
 
     // ---------------------------------------------------------------- PIN setup / change
 
+    // ---------------------------------------------------------------- PIN setup / change (v1.2.0)
+
     private fun showPinSetup(step: Int, errorMessage: String?) {
         currentScreen = SCREEN_SETUP
-        screenHost.removeAllViews()
-        val first = setupFirstPin
-        val desc = if (step == 1) getString(R.string.setup_pin_desc1) else getString(R.string.setup_pin_desc2)
-        val confirmLabel = if (step == 1) getString(R.string.action_next) else getString(R.string.action_save)
-        var holder: PinScreen? = null
-        val screen = buildPinEntryScreen(
-            heading = "🔒 " + getString(R.string.setup_pin_title),
-            desc = desc,
-            confirmLabel = confirmLabel,
-            showBiometric = false,
-            errorMessage = errorMessage,
-            footerNote = getString(R.string.setup_pin_note)
-        ) { pin ->
-            if (step == 1) {
-                setupFirstPin = pin
-                showPinSetup(2, null)
-            } else {
-                if (pin != first) {
-                    setupFirstPin = null
-                    showPinSetup(1, getString(R.string.setup_pin_mismatch))
-                } else {
-                    holder?.setBusy(true)
-                    worker.execute {
-                        val stored = PinHasher.create(pin, PinHasher.DEFAULT_ITERATIONS)
-                        val encoded = PinHasher.encode(stored)
-                        main.post {
-                            prefs.pinHash = encoded
-                            setupFirstPin = null
-                            showToast(R.string.setup_pin_saved)
-                            unlockAndShowList()
+        if (step == 1) pinSetupFlow.reset()
+        val prompt = getString(if (step == 1) R.string.setup_pin_desc1 else R.string.setup_pin_desc2)
+        lateinit var controller: PinKeypadController
+        val c = keypad(
+            PinKeypadOptions(
+                title = getString(R.string.setup_pin_title),
+                prompt = prompt,
+                initialError = errorMessage,
+                footerNote = getString(R.string.setup_pin_note),
+                onSubmit = { pin ->
+                    if (step == 1) {
+                        if (pinSetupFlow.submitFirst(pin)) showPinSetup(2, null)
+                    } else if (!pinSetupFlow.submitConfirm(pin)) {
+                        showPinSetup(1, getString(R.string.setup_pin_mismatch))
+                    } else {
+                        controller.setBusy(true)
+                        worker.execute {
+                            val stored = PinHasher.create(pin, PinHasher.DEFAULT_ITERATIONS)
+                            val encoded = PinHasher.encode(stored)
+                            main.post {
+                                prefs.pinHash = encoded
+                                prefs.pinFormat = PinKeypad.FORMAT_FOUR_DIGITS
+                                pinSetupFlow.reset()
+                                showToast(R.string.setup_pin_saved)
+                                unlockAndShowList()
+                            }
                         }
                     }
                 }
-            }
-        }
-        holder = screen
-        screenHost.addView(screen.view)
+            )
+        )
+        controller = c
+        presentPinScreen(c)
     }
 
     private fun showChangePinCurrent() {
         currentScreen = SCREEN_CHANGE_PIN
-        screenHost.removeAllViews()
-        var holder: PinScreen? = null
-        val screen = buildPinEntryScreen(
-            heading = getString(R.string.pinchange_title),
-            desc = getString(R.string.pinchange_current),
-            confirmLabel = getString(R.string.common_ok),
-            showBiometric = false,
-            onBack = { showSettings() }
-        ) { pin ->
-            val stored = PinHasher.decode(prefs.pinHash)
-            if (stored == null) {
-                showSettings()
-            } else {
-                holder?.setError(null)
-                holder?.setBusy(true)
-                worker.execute {
-                    val ok = PinHasher.verify(pin, stored)
-                    main.post {
-                        if (currentScreen != SCREEN_CHANGE_PIN) return@post
-                        holder?.setBusy(false)
-                        if (ok) {
-                            showChangePinNew(null)
-                        } else {
-                            holder?.resetInput()
-                            holder?.setError(getString(R.string.lock_wrong_pin))
+        clearModalPinState()
+        val stored = PinHasher.decode(prefs.pinHash)
+        if (stored == null) {
+            showSettings()
+            return
+        }
+        val fmt = prefs.pinFormat
+        lateinit var controller: PinKeypadController
+
+        fun openLong() {
+            if (activePinController !== controller) return
+            showLongPinDialog(
+                title = getString(R.string.pinchange_title),
+                desc = getString(R.string.pinchange_current),
+                hint = getString(R.string.memo_unlock_master_hint),
+                numeric = true,
+                onSubmit = { input, dlg ->
+                    if (!PinHasher.isValidPin(input)) {
+                        dlg.showError(getString(R.string.pin_create_invalid))
+                    } else {
+                        dlg.clearError()
+                        dlg.setBusy(true)
+                        worker.execute {
+                            val ok = PinHasher.verify(input, stored)
+                            main.post {
+                                if (currentScreen != SCREEN_CHANGE_PIN || activePinController !== controller) {
+                                    dlg.dismissSilently()
+                                    return@post
+                                }
+                                if (ok) {
+                                    dlg.dismiss()
+                                    prefs.pinFormat = PinKeypad.formatOf(input)
+                                    showChangePinNew(null)
+                                } else {
+                                    dlg.showError(getString(R.string.lock_wrong_pin))
+                                }
+                            }
                         }
                     }
                 }
-            }
+            )
         }
-        holder = screen
-        screenHost.addView(screen.view)
+
+        val c = keypad(
+            PinKeypadOptions(
+                title = getString(R.string.pinchange_title),
+                prompt = getString(R.string.pinchange_current),
+                onCancel = { showSettings() },
+                showLongFallback = PinKeypad.showsLongFallback(fmt),
+                longFallbackLabel = getString(R.string.pin_long_fallback),
+                onLongFallback = { openLong() },
+                onSubmit = { pin ->
+                    controller.setErrorText(null)
+                    controller.setBusy(true)
+                    worker.execute {
+                        val ok = PinHasher.verify(pin, stored)
+                        main.post {
+                            if (currentScreen != SCREEN_CHANGE_PIN || activePinController !== controller) return@post
+                            if (ok) {
+                                prefs.pinFormat = PinKeypad.FORMAT_FOUR_DIGITS
+                                showChangePinNew(null)
+                            } else {
+                                controller.showError(getString(R.string.lock_wrong_pin))
+                            }
+                        }
+                    }
+                }
+            )
+        )
+        controller = c
+        presentPinScreen(c)
+        if (fmt == PinKeypad.FORMAT_LONG) main.post { if (activePinController === c) openLong() }
     }
 
     private fun showChangePinNew(errorMessage: String?) {
         currentScreen = SCREEN_CHANGE_PIN
-        screenHost.removeAllViews()
-        val screen = buildPinEntryScreen(
-            heading = getString(R.string.pinchange_title),
-            desc = getString(R.string.pinchange_new),
-            confirmLabel = getString(R.string.action_next),
-            showBiometric = false,
-            errorMessage = errorMessage,
-            onBack = { showSettings() }
-        ) { pin ->
-            showChangePinConfirm(pin)
-        }
-        screenHost.addView(screen.view)
+        pinSetupFlow.reset()
+        val c = keypad(
+            PinKeypadOptions(
+                title = getString(R.string.pinchange_title),
+                prompt = getString(R.string.pinchange_new),
+                onCancel = { showSettings() },
+                initialError = errorMessage,
+                onSubmit = { pin -> if (pinSetupFlow.submitFirst(pin)) showChangePinConfirm(pin) }
+            )
+        )
+        presentPinScreen(c)
     }
 
     private fun showChangePinConfirm(firstPin: String) {
         currentScreen = SCREEN_CHANGE_PIN
-        screenHost.removeAllViews()
-        var holder: PinScreen? = null
-        val screen = buildPinEntryScreen(
-            heading = getString(R.string.pinchange_title),
-            desc = getString(R.string.pinchange_confirm),
-            confirmLabel = getString(R.string.action_save),
-            showBiometric = false,
-            onBack = { showChangePinNew(null) }
-        ) { pin ->
-            if (pin != firstPin) {
-                showChangePinNew(getString(R.string.setup_pin_mismatch))
-            } else {
-                holder?.setBusy(true)
-                worker.execute {
-                    val stored = PinHasher.create(pin, PinHasher.DEFAULT_ITERATIONS)
-                    val encoded = PinHasher.encode(stored)
-                    main.post {
-                        prefs.pinHash = encoded
-                        showToast(R.string.pinchange_done)
-                        showSettings()
+        lateinit var controller: PinKeypadController
+        val c = keypad(
+            PinKeypadOptions(
+                title = getString(R.string.pinchange_title),
+                prompt = getString(R.string.pinchange_confirm),
+                onCancel = { showChangePinNew(null) },
+                onSubmit = { pin ->
+                    if (!pinSetupFlow.submitConfirm(pin)) {
+                        showChangePinNew(getString(R.string.setup_pin_mismatch))
+                    } else {
+                        controller.setBusy(true)
+                        worker.execute {
+                            val stored = PinHasher.create(pin, PinHasher.DEFAULT_ITERATIONS)
+                            val encoded = PinHasher.encode(stored)
+                            main.post {
+                                prefs.pinHash = encoded
+                                prefs.pinFormat = PinKeypad.FORMAT_FOUR_DIGITS
+                                showToast(R.string.pinchange_done)
+                                showSettings()
+                            }
+                        }
                     }
                 }
-            }
-        }
-        holder = screen
-        screenHost.addView(screen.view)
+            )
+        )
+        controller = c
+        presentPinScreen(c)
     }
 
     // ---------------------------------------------------------------- list
@@ -972,6 +1003,7 @@ class MainActivity : FragmentActivity() {
 
     private fun showList() {
         currentScreen = SCREEN_LIST
+        clearModalPinState()
         screenHost.removeAllViews()
         listCardsHost = null; listTagRow = null; listTagScroll = null; listCountLabel = null; listQuickPill = null
         editorTitleEt = null; editorBodyEt = null; editorTagsEt = null; editorPinSwitch = null; editorSecretSwitch = null
@@ -1215,7 +1247,7 @@ class MainActivity : FragmentActivity() {
         }
         val stored = PinHasher.decode(prefs.pinHash)
         if (stored != null) {
-            showMasterPinQuickDialog(stored)
+            showMasterPinQuickScreen(stored)
         } else {
             val dlg = AlertDialog.Builder(this)
                 .setTitle(R.string.quick_verify_no_method_title)
@@ -1234,62 +1266,86 @@ class MainActivity : FragmentActivity() {
         if (currentScreen == SCREEN_LIST) refreshList()
     }
 
-    private fun showMasterPinQuickDialog(stored: PinHasher.StoredPin) {
-        val col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(8), dp(22), dp(4))
+    private fun showMasterPinQuickScreen(stored: PinHasher.StoredPin) {
+        val fmt = prefs.pinFormat
+        lateinit var controller: PinKeypadController
+
+        val cancelAction: () -> Unit = {
+            activeLongDialog?.dismissSilently()
+            activeLongDialog = null
+            clearModalPinState()
+            showList()
         }
-        col.addView(
-            tv(getString(R.string.quick_verify_master_pin_desc), 14f, pal.textSecondary).apply { setLineSpacing(0f, 1.2f) },
-            lpMatch()
-        )
-        val pinEt = EditText(this).apply {
-            hint = getString(R.string.memo_unlock_master_hint)
-            setHintTextColor(pal.textTertiary)
-            setTextColor(pal.text)
-            textSize = 17f
-            isSingleLine = true
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
-            background = rounded(pal.surface2, 12f, pal.border, 1f)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-        }
-        col.addView(pinEt, lpMatch().also { it.topMargin = dp(10) })
-        val dlg = AlertDialog.Builder(this)
-            .setTitle(R.string.quick_verify_master_pin_title)
-            .setView(col)
-            .setPositiveButton(R.string.key_confirm, null)
-            .setNegativeButton(R.string.common_cancel, null)
-            .create()
-        dlg.setOnShowListener {
-            val okBtn = dlg.getButton(AlertDialog.BUTTON_POSITIVE)
-            okBtn.setOnClickListener {
-                val pin = pinEt.text.toString()
-                if (pin.length !in 4..6) {
-                    pinEt.error = getString(R.string.pin_create_invalid)
-                    return@setOnClickListener
-                }
-                pinEt.error = null
-                okBtn.isEnabled = false
-                worker.execute {
-                    val ok = PinHasher.verify(pin, stored)
-                    main.post {
-                        okBtn.isEnabled = true
-                        if (ok) {
-                            try {
-                                dlg.dismiss()
-                            } catch (_: Throwable) {
+
+        fun openLong() {
+            if (activePinController !== controller) return
+            showLongPinDialog(
+                title = getString(R.string.app_name),
+                desc = getString(R.string.memo_unlock_desc_master),
+                hint = getString(R.string.memo_unlock_master_hint),
+                numeric = true,
+                onSubmit = { input, dlg ->
+                    if (!PinHasher.isValidPin(input)) {
+                        dlg.showError(getString(R.string.pin_create_invalid))
+                    } else {
+                        dlg.clearError()
+                        dlg.setBusy(true)
+                        worker.execute {
+                            val ok = PinHasher.verify(input, stored)
+                            main.post {
+                                if (activePinController !== controller) {
+                                    dlg.dismissSilently()
+                                    return@post
+                                }
+                                if (ok) {
+                                    dlg.dismiss()
+                                    prefs.pinFormat = PinKeypad.formatOf(input)
+                                    clearModalPinState()
+                                    showList()
+                                    quickUnlockGranted()
+                                } else {
+                                    dlg.showError(getString(R.string.lock_wrong_pin))
+                                }
                             }
-                            quickUnlockGranted()
-                        } else {
-                            pinEt.error = getString(R.string.lock_wrong_pin)
-                            pinEt.setText("")
                         }
+                    }
+                }
+            )
+        }
+
+        fun verifyNumeric(pin: String) {
+            controller.setErrorText(null)
+            controller.setBusy(true)
+            worker.execute {
+                val ok = PinHasher.verify(pin, stored)
+                main.post {
+                    if (activePinController !== controller) return@post
+                    if (ok) {
+                        prefs.pinFormat = PinKeypad.FORMAT_FOUR_DIGITS
+                        clearModalPinState()
+                        showList()
+                        quickUnlockGranted()
+                    } else {
+                        controller.showError(getString(R.string.lock_wrong_pin))
                     }
                 }
             }
         }
-        dlg.show()
-        track(dlg)
+
+        val c = keypad(
+            PinKeypadOptions(
+                title = getString(R.string.app_name),
+                prompt = getString(R.string.pin_prompt),
+                onCancel = cancelAction,
+                showLongFallback = PinKeypad.showsLongFallback(fmt),
+                longFallbackLabel = getString(R.string.pin_long_fallback),
+                onLongFallback = { openLong() },
+                onSubmit = { pin -> verifyNumeric(pin) }
+            )
+        )
+        controller = c
+        presentPinScreen(c, modalCancel = cancelAction)
+        if (fmt == PinKeypad.FORMAT_LONG) main.post { if (activePinController === c) openLong() }
     }
 
     // ---------------------------------------------------------------- unlock helpers (v1.1.0)
@@ -1343,16 +1399,19 @@ class MainActivity : FragmentActivity() {
     }
 
     /**
-     * 잠긴 메모를 열기 전 확인 창 (또는 개별 비밀번호 변경/해제 전 본인 확인).
-     * - 개별 비밀번호가 있으면 그 비밀번호 · 👆 지문 바로 열기 · 앱 기본 PIN으로 열기 중 선택
+     * 잠긴 메모를 열기 전 전체 화면 PIN 키패드 (또는 개별 비밀번호 변경/해제 전 본인 확인).
+     * - 개별 비밀번호가 있으면 그 비밀번호 · 👆 지문 · 앱 기본 PIN으로 열기 중 선택
      * - 비밀 메모만 있으면 앱 기본 PIN 또는 👆 지문
-     * - ⏱ 10분간 해제 유지(기본 켜짐)를 선택하면 성공 후 10분 빠른 확인 세션을 켠다
+     * - ⏱ 10분간 해제 유지(기본 켜짐)를 켜 두면 성공 후 10분 빠른 확인 세션을 켠다
+     * - 4번째 숫자를 누르면 확인 버튼 없이 바로 검증하고, 틀리면 점이 흔들리며 지워진다
      */
     private fun showMemoUnlockDialog(
         m: MemoRecord,
         allowMasterSwitch: Boolean,
         titleRes: Int = if (m.hasIndividualLock) R.string.memo_unlock_title else R.string.memo_unlock_title_secret,
         descOverrideRes: Int? = null,
+        onFormatLearned: ((Int) -> Unit)? = null,
+        onCancel: (() -> Unit)? = null,
         onUnlocked: () -> Unit
     ) {
         val hasMemoPw = m.hasIndividualLock
@@ -1373,98 +1432,39 @@ class MainActivity : FragmentActivity() {
         var useMaster = !hasMemoPw
         var keep10 = true
         var bioTried = false
+        val canSwitch = hasMemoPw && masterStored != null && allowMasterSwitch
+        lateinit var controller: PinKeypadController
 
-        val col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(8), dp(22), dp(4))
+        fun titleText(): String = when {
+            descOverrideRes != null -> getString(titleRes)
+            hasMemoPw -> m.title.ifBlank { getString(R.string.list_no_title) }
+            else -> getString(R.string.app_name)
         }
-        val descView = tv("", 15f, pal.textSecondary).apply { setLineSpacing(0f, 1.2f) }
-        col.addView(descView, lpMatch())
 
-        val hintView = tv(getString(R.string.memo_unlock_hint_label, m.lockHint.orEmpty()), 14f, pal.accent, true)
-        col.addView(hintView, lpMatch().also { it.topMargin = dp(6) })
-
-        val pwRowPair = buildPasswordRow(getString(R.string.memo_unlock_password_hint))
-        val pwRow = pwRowPair.first
-        val pwEt = pwRowPair.second
-        col.addView(pwRow, lpMatch().also { it.topMargin = dp(12) })
-
-        // ⏱ 10분간 해제 유지 (왼쪽 정렬 칩, 기본 켜짐)
-        val keepChip = TextView(this).apply {
-            textSize = 15f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-            isClickable = true
-            isFocusable = true
+        fun promptFor(): String = when {
+            !inputPossible -> getString(R.string.memo_unlock_no_master_hint)
+            descOverrideRes != null -> getString(descOverrideRes)
+            useMaster -> getString(R.string.pin_prompt)
+            else -> getString(R.string.memo_unlock_desc_memo)
         }
-        fun renderKeepChip() {
-            keepChip.text = (if (keep10) "✓ " else "") + getString(R.string.memo_unlock_use_10min)
-            keepChip.setTextColor(if (keep10) pal.onAccent else pal.text)
-            keepChip.background = rippleBg(
-                rounded(if (keep10) pal.accent else pal.surface2, 14f, if (keep10) null else pal.border, 1f),
-                pal.ripple
-            )
-        }
-        keepChip.setOnClickListener {
-            keep10 = !keep10
-            renderKeepChip()
-        }
-        renderKeepChip()
-        col.addView(keepChip, lpWrap().also { it.topMargin = dp(12) })
 
-        // 👆 지문으로 바로 열기 — 큰 기본 버튼
-        val bioBtn = btn(
-            getString(R.string.memo_unlock_biometric_btn),
-            rippleBg(rounded(pal.accent, 16f), rippleOnAccent()),
-            pal.onAccent, 18f, 52
-        )
-        bioBtn.visibility = if (canBio) View.VISIBLE else View.GONE
-        col.addView(bioBtn, lpMatch(dp(52)).also { it.topMargin = dp(12) })
+        fun hintFor(): String? =
+            if (!useMaster && !m.lockHint.isNullOrBlank()) getString(R.string.memo_unlock_hint_label, m.lockHint) else null
 
-        val switchModeBtn = btn(
-            "",
-            rippleBg(rounded(pal.surface2, 14f, pal.border, 1f), pal.ripple),
-            pal.text, 15f, 46
-        )
-        switchModeBtn.visibility = if (hasMemoPw && masterStored != null && allowMasterSwitch) View.VISIBLE else View.GONE
-        col.addView(switchModeBtn, lpMatch(dp(46)).also { it.topMargin = dp(8) })
+        fun formatForMode(): Int = if (useMaster) prefs.pinFormat else m.lockDigits
 
-        val dlg = AlertDialog.Builder(this)
-            .setTitle(titleRes)
-            .setView(col)
-            .setPositiveButton(R.string.memo_unlock_open, null)
-            .setNegativeButton(R.string.common_cancel, null)
-            .create()
-
-        fun renderMode() {
-            if (!inputPossible) {
-                descView.text = getString(R.string.memo_unlock_no_master_hint)
-                pwRow.visibility = View.GONE
-                hintView.visibility = View.GONE
-                keepChip.visibility = View.GONE
-                return
-            }
-            descView.text = if (descOverrideRes != null) getString(descOverrideRes) else getString(if (useMaster) R.string.memo_unlock_desc_master else R.string.memo_unlock_desc_memo)
-            pwEt.hint = getString(if (useMaster) R.string.memo_unlock_master_hint else R.string.memo_unlock_password_hint)
-            hintView.visibility = if (!useMaster && !m.lockHint.isNullOrBlank()) View.VISIBLE else View.GONE
-            switchModeBtn.text = getString(if (useMaster) R.string.memo_unlock_memo_pw_btn else R.string.memo_unlock_master_btn)
-            pwEt.error = null
-        }
-        renderMode()
-
-        switchModeBtn.setOnClickListener {
-            useMaster = !useMaster
-            pwEt.setText("")
-            renderMode()
+        val cancelAction: () -> Unit = {
+            activeLongDialog?.dismissSilently()
+            activeLongDialog = null
+            clearModalPinState()
+            (onCancel ?: { showList() }).invoke()
         }
 
         fun unlockSuccess() {
+            activeLongDialog?.dismissSilently()
+            activeLongDialog = null
+            clearModalPinState()
             if (keep10) activateQuickUnlock()
-            try {
-                dlg.dismiss()
-            } catch (_: Throwable) {
-            }
             onUnlocked()
         }
 
@@ -1473,123 +1473,180 @@ class MainActivity : FragmentActivity() {
             launchBiometric(
                 title = getString(R.string.memo_unlock_biometric_title),
                 subtitle = getString(R.string.memo_unlock_biometric_subtitle),
-                onSuccess = { unlockSuccess() },
+                onSuccess = { if (activePinController === controller) unlockSuccess() },
                 onFailure = { showToast(R.string.biometric_failed) }
             )
         }
-        bioBtn.setOnClickListener { launchBio() }
 
-        dlg.setOnShowListener {
-            val okBtn = dlg.getButton(AlertDialog.BUTTON_POSITIVE)
-            if (!inputPossible) {
-                okBtn.visibility = View.GONE
-            } else {
-                okBtn.setOnClickListener {
-                    val input = pwEt.text.toString()
-                    if (input.isEmpty()) {
-                        pwEt.error = getString(if (useMaster) R.string.lock_enter_pin else R.string.memo_unlock_wrong)
-                        return@setOnClickListener
-                    }
-                    pwEt.error = null
-                    okBtn.isEnabled = false
-                    val modeMaster = useMaster
-                    worker.execute {
-                        val ok = if (modeMaster) {
-                            masterStored != null && PinHasher.verify(input, masterStored)
-                        } else {
-                            MemoLock.verify(input, m.lockSalt, m.lockHash, m.lockIterations)
-                        }
-                        main.post {
-                            okBtn.isEnabled = true
-                            if (ok) {
-                                unlockSuccess()
+        fun openLong() {
+            if (activePinController !== controller || !inputPossible) return
+            val modeMaster = useMaster
+            showLongPinDialog(
+                title = titleText(),
+                desc = getString(if (modeMaster) R.string.memo_unlock_desc_master else R.string.memo_unlock_desc_memo),
+                hint = getString(if (modeMaster) R.string.memo_unlock_master_hint else R.string.memo_unlock_password_hint),
+                numeric = modeMaster,
+                onSubmit = { input, dlg ->
+                    if (modeMaster && !PinHasher.isValidPin(input)) {
+                        dlg.showError(getString(R.string.pin_create_invalid))
+                    } else {
+                        dlg.clearError()
+                        dlg.setBusy(true)
+                        worker.execute {
+                            val ok = if (modeMaster) {
+                                masterStored != null && PinHasher.verify(input, masterStored)
                             } else {
-                                pwEt.error = getString(if (modeMaster) R.string.lock_wrong_pin else R.string.memo_unlock_wrong)
-                                pwEt.setText("")
+                                MemoLock.verify(input, m.lockSalt, m.lockHash, m.lockIterations)
+                            }
+                            main.post {
+                                if (activePinController !== controller) {
+                                    dlg.dismissSilently()
+                                    return@post
+                                }
+                                if (ok) {
+                                    dlg.dismiss()
+                                    val fmt = PinKeypad.formatOf(input)
+                                    if (modeMaster) {
+                                        if (prefs.pinFormat != fmt) prefs.pinFormat = fmt
+                                    } else if (m.lockDigits != fmt) {
+                                        onFormatLearned?.invoke(fmt)
+                                    }
+                                    unlockSuccess()
+                                } else {
+                                    dlg.showError(getString(if (modeMaster) R.string.lock_wrong_pin else R.string.memo_unlock_wrong))
+                                }
                             }
                         }
                     }
                 }
-            }
-            // 생체 인증이 켜져 있으면 잠긴 메모를 열 때 지문 창을 자동으로 띄운다 (설정에서 끌 수 있음)
-            if (canBio && prefs.autoBiometricLockedMemo && !bioTried) {
-                bioTried = true
-                main.postDelayed({
-                    if (dlg.isShowing && !isFinishing) launchBio()
-                }, 350)
+            )
+        }
+
+        fun verifyNumericCode(pin: String) {
+            controller.setErrorText(null)
+            controller.setBusy(true)
+            val modeMaster = useMaster
+            worker.execute {
+                val ok = if (modeMaster) {
+                    masterStored != null && PinHasher.verify(pin, masterStored)
+                } else {
+                    MemoLock.verify(pin, m.lockSalt, m.lockHash, m.lockIterations)
+                }
+                main.post {
+                    if (activePinController !== controller) return@post
+                    if (ok) {
+                        if (modeMaster) {
+                            if (prefs.pinFormat != PinKeypad.FORMAT_FOUR_DIGITS) prefs.pinFormat = PinKeypad.FORMAT_FOUR_DIGITS
+                        } else if (m.lockDigits != PinKeypad.FORMAT_FOUR_DIGITS) {
+                            onFormatLearned?.invoke(PinKeypad.FORMAT_FOUR_DIGITS)
+                        }
+                        unlockSuccess()
+                    } else {
+                        controller.showError(getString(if (modeMaster) R.string.lock_wrong_pin else R.string.memo_unlock_wrong))
+                    }
+                }
             }
         }
-        dlg.show()
-        track(dlg)
+
+        fun applyMode() {
+            controller.resetInput()
+            controller.setErrorText(null)
+            controller.setPrompt(promptFor())
+            controller.setHint(hintFor())
+            controller.setSwitch(canSwitch, getString(if (useMaster) R.string.memo_unlock_memo_pw_btn else R.string.memo_unlock_master_btn))
+            val fmt = formatForMode()
+            controller.setLongFallbackVisible(PinKeypad.showsLongFallback(fmt))
+            if (fmt == PinKeypad.FORMAT_LONG) main.post { if (activePinController === controller) openLong() }
+        }
+
+        val initialFmt = formatForMode()
+        val c = keypad(
+            PinKeypadOptions(
+                title = titleText(),
+                prompt = promptFor(),
+                onCancel = cancelAction,
+                showBiometric = canBio,
+                onBiometric = { launchBio() },
+                hintText = hintFor(),
+                showKeep10 = true,
+                keep10Default = true,
+                onKeep10Changed = { keep10 = it },
+                switchLabel = if (canSwitch) getString(if (useMaster) R.string.memo_unlock_memo_pw_btn else R.string.memo_unlock_master_btn) else null,
+                onSwitch = {
+                    if (canSwitch) {
+                        useMaster = !useMaster
+                        applyMode()
+                    }
+                },
+                showLongFallback = inputPossible && PinKeypad.showsLongFallback(initialFmt),
+                longFallbackLabel = getString(R.string.pin_long_fallback),
+                onLongFallback = { openLong() },
+                onSubmit = { pin -> if (inputPossible) verifyNumericCode(pin) }
+            )
+        )
+        controller = c
+        presentPinScreen(c, modalCancel = cancelAction)
+        if (!inputPossible) {
+            c.setBusy(true)
+            c.setSwitch(false, null)
+            c.setLongFallbackVisible(false)
+        }
+        if (canBio && prefs.autoBiometricLockedMemo && !bioTried) {
+            bioTried = true
+            main.postDelayed({ if (activePinController === controller && !isFinishing) launchBio() }, 350)
+        }
+        if (inputPossible && initialFmt == PinKeypad.FORMAT_LONG) main.post { if (activePinController === c) openLong() }
     }
 
-    /** 앱 기본 PIN 만들기 (4~6자리) — 설정·편집 화면 어디서나 같은 대화상자 사용 */
-    private fun showCreateMasterPinDialog(onDone: (Boolean) -> Unit = {}) {
-        val col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(8), dp(22), dp(4))
+    /** 앱 기본 PIN(4자리) 만들기 — 전체 화면 키패드로 입력 → 한 번 더 확인 → 자동 저장 */
+    private fun showCreateMasterPinFlow(restore: () -> Unit, onFinished: (Boolean) -> Unit = {}) {
+        var step = 1
+        val flow = PinKeypad.SetupFlow()
+        lateinit var controller: PinKeypadController
+
+        fun finish(ok: Boolean) {
+            activeLongDialog?.dismissSilently()
+            activeLongDialog = null
+            clearModalPinState()
+            restore()
+            onFinished(ok)
         }
-        col.addView(
-            tv(getString(R.string.pin_create_desc), 14f, pal.textSecondary).apply { setLineSpacing(0f, 1.2f) },
-            lpMatch()
-        )
-        val pw1 = backupPasswordEdit(getString(R.string.pin_create_new_hint)).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
-        }
-        val pw2 = backupPasswordEdit(getString(R.string.pin_create_confirm_hint)).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
-        }
-        col.addView(pw1, lpMatch().also { it.topMargin = dp(10) })
-        col.addView(pw2, lpMatch().also { it.topMargin = dp(8) })
-        val dlg = AlertDialog.Builder(this)
-            .setTitle(R.string.pin_create_title)
-            .setView(col)
-            .setPositiveButton(R.string.action_save, null)
-            .setNegativeButton(R.string.common_cancel, null)
-            .create()
-        dlg.setOnShowListener {
-            val okBtn = dlg.getButton(AlertDialog.BUTTON_POSITIVE)
-            okBtn.setOnClickListener {
-                val p1 = pw1.text.toString()
-                val p2 = pw2.text.toString()
-                when {
-                    !PinHasher.isValidPin(p1) -> {
-                        pw1.error = getString(R.string.pin_create_invalid)
-                        pw1.requestFocus()
-                    }
-                    p1 != p2 -> {
-                        pw2.error = getString(R.string.pin_create_mismatch)
-                        pw2.requestFocus()
-                    }
-                    else -> {
-                        okBtn.isEnabled = false
-                        worker.execute {
-                            val stored = PinHasher.create(p1, PinHasher.DEFAULT_ITERATIONS)
-                            val encoded = PinHasher.encode(stored)
-                            main.post {
-                                prefs.pinHash = encoded
-                                try {
-                                    dlg.dismiss()
-                                } catch (_: Throwable) {
+
+        fun showStep(s: Int, errorMessage: String?) {
+            step = s
+            if (s == 1) flow.reset()
+            val c = keypad(
+                PinKeypadOptions(
+                    title = getString(R.string.pin_create_title),
+                    prompt = getString(if (s == 1) R.string.pin_prompt_new else R.string.pin_prompt_confirm),
+                    onCancel = { finish(false) },
+                    initialError = errorMessage,
+                    footerNote = if (s == 1) getString(R.string.pin_create_desc) else null,
+                    onSubmit = { pin ->
+                        if (step == 1) {
+                            if (flow.submitFirst(pin)) showStep(2, null)
+                        } else if (!flow.submitConfirm(pin)) {
+                            showStep(1, getString(R.string.pin_create_mismatch))
+                        } else {
+                            controller.setBusy(true)
+                            worker.execute {
+                                val stored = PinHasher.create(pin, PinHasher.DEFAULT_ITERATIONS)
+                                val encoded = PinHasher.encode(stored)
+                                main.post {
+                                    prefs.pinHash = encoded
+                                    prefs.pinFormat = PinKeypad.FORMAT_FOUR_DIGITS
+                                    showToast(R.string.pin_create_saved)
+                                    finish(true)
                                 }
-                                showToast(R.string.pin_create_saved)
-                                onDone(true)
                             }
                         }
                     }
-                }
-            }
-            dlg.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
-                try {
-                    dlg.dismiss()
-                } catch (_: Throwable) {
-                }
-                onDone(false)
-            }
+                )
+            )
+            controller = c
+            presentPinScreen(c, modalCancel = { finish(false) })
         }
-        dlg.setOnCancelListener { onDone(false) }
-        dlg.show()
-        track(dlg)
+        showStep(1, null)
     }
 
     // ---------------------------------------------------------------- editor per-memo lock
@@ -1597,22 +1654,26 @@ class MainActivity : FragmentActivity() {
     private fun draftLockMemo(d: Draft): MemoRecord = MemoRecord(
         id = d.id, title = "", body = "", tags = emptyList(), pinned = false, isSecret = false,
         createdAt = 0, updatedAt = 0, photos = emptyList(),
-        lockSalt = d.lockSalt, lockHash = d.lockHash, lockIterations = d.lockIterations, lockHint = d.lockHint
+        lockSalt = d.lockSalt, lockHash = d.lockHash, lockIterations = d.lockIterations, lockHint = d.lockHint,
+        lockDigits = d.lockDigits
     )
 
     private fun onEditorLockRowClick() {
         val d = draft ?: return
         collectEditorIntoDraft()
         if (d.lockHash.isNullOrBlank()) {
-            showSetMemoPasswordDialog(d)
+            showSetMemoPasswordFlow(d)
         } else {
             // 변경·해제 전에 현재 비밀번호 · 앱 기본 PIN · 지문 중 하나로 본인 확인
             showMemoUnlockDialog(
                 draftLockMemo(d),
                 allowMasterSwitch = PinHasher.decode(prefs.pinHash) != null,
                 titleRes = R.string.editor_memo_lock_manage_title,
-                descOverrideRes = R.string.editor_memo_lock_verify_first
+                descOverrideRes = R.string.editor_memo_lock_verify_first,
+                onFormatLearned = { fmt -> d.lockDigits = fmt },
+                onCancel = { showEditor() }
             ) {
+                showEditor()
                 showMemoLockOptionsDialog(d)
             }
         }
@@ -1627,12 +1688,13 @@ class MainActivity : FragmentActivity() {
             .setTitle(R.string.editor_memo_lock_manage_title)
             .setItems(items) { _, which ->
                 if (which == 0) {
-                    showSetMemoPasswordDialog(d)
+                    showSetMemoPasswordFlow(d)
                 } else {
                     d.lockSalt = null
                     d.lockHash = null
                     d.lockIterations = 0
                     d.lockHint = null
+                    d.lockDigits = PinKeypad.FORMAT_UNKNOWN
                     renderEditorLockRow()
                     showToast(R.string.editor_memo_lock_removed)
                 }
@@ -1643,7 +1705,114 @@ class MainActivity : FragmentActivity() {
         track(dlg)
     }
 
-    private fun showSetMemoPasswordDialog(d: Draft) {
+    /** v1.2.0: 이 메모 개별 비밀번호(4자리 숫자 키패드) 정하기 — 입력 → 한 번 더 → 선택 힌트 → 적용 */
+    private fun showSetMemoPasswordFlow(d: Draft) {
+        var step = 1
+        val flow = PinKeypad.SetupFlow()
+        lateinit var controller: PinKeypadController
+
+        val cancelAction: () -> Unit = {
+            activeLongDialog?.dismissSilently()
+            activeLongDialog = null
+            clearModalPinState()
+            showEditor()
+        }
+
+        fun finishWithHint(pin: String) {
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(22), dp(8), dp(22), dp(4))
+            }
+            col.addView(tv(getString(R.string.editor_memo_lock_hint_hint), 13f, pal.textTertiary), lpMatch())
+            val hintEt = EditText(this).apply {
+                hint = getString(R.string.editor_memo_lock_hint_hint)
+                setHintTextColor(pal.textTertiary)
+                setTextColor(pal.text)
+                textSize = 16f
+                isSingleLine = true
+                inputType = InputType.TYPE_CLASS_TEXT
+                background = rounded(pal.surface2, 12f, pal.border, 1f)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                setText(d.lockHint ?: "")
+            }
+            col.addView(hintEt, lpMatch().also { it.topMargin = dp(8) })
+            var applied = false
+            fun apply(hint: String) {
+                if (applied) return
+                applied = true
+                worker.execute {
+                    val fields = MemoLock.create(pin, hint, MemoLock.DEFAULT_ITERATIONS)
+                    main.post {
+                        d.lockSalt = fields.salt
+                        d.lockHash = fields.hash
+                        d.lockIterations = fields.iterations
+                        d.lockHint = fields.hint
+                        d.lockDigits = PinKeypad.FORMAT_FOUR_DIGITS
+                        if (currentScreen == SCREEN_EDITOR && draft === d) {
+                            showEditor()
+                            showToast(R.string.editor_memo_lock_set_done)
+                        }
+                    }
+                }
+            }
+            val dlg = AlertDialog.Builder(this)
+                .setTitle(R.string.pin_hint_dialog_title)
+                .setView(col)
+                .setPositiveButton(R.string.action_save, null)
+                .setNegativeButton(R.string.pin_hint_skip) { _, _ -> apply("") }
+                .create()
+            dlg.setCancelable(false)
+            dlg.setCanceledOnTouchOutside(false)
+            dlg.setOnShowListener {
+                dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    try {
+                        dlg.dismiss()
+                    } catch (_: Throwable) {
+                    }
+                    apply(hintEt.text.toString())
+                }
+            }
+            dlg.show()
+            track(dlg)
+        }
+
+        fun showStep(s: Int, errorMessage: String?) {
+            step = s
+            if (s == 1) flow.reset()
+            val c = keypad(
+                PinKeypadOptions(
+                    title = getString(R.string.editor_memo_lock_set_title),
+                    prompt = getString(if (s == 1) R.string.pin_prompt_new else R.string.pin_prompt_confirm),
+                    onCancel = cancelAction,
+                    initialError = errorMessage,
+                    showLongFallback = true,
+                    longFallbackLabel = getString(R.string.pin_long_fallback),
+                    onLongFallback = {
+                        activeLongDialog?.dismissSilently()
+                        activeLongDialog = null
+                        clearModalPinState()
+                        showSetMemoPasswordDialog(d) { showEditor() }
+                    },
+                    onSubmit = { pin ->
+                        if (step == 1) {
+                            if (flow.submitFirst(pin)) showStep(2, null)
+                        } else if (!flow.submitConfirm(pin)) {
+                            showStep(1, getString(R.string.editor_memo_lock_mismatch))
+                        } else {
+                            controller.setBusy(true)
+                            finishWithHint(pin)
+                        }
+                    }
+                )
+            )
+            controller = c
+            presentPinScreen(c, modalCancel = cancelAction)
+        }
+        showStep(1, null)
+    }
+
+    /** 예전 방식(4자리 숫자가 아닌 긴 비밀번호 + 힌트) 입력 대화상자 — 키패드의 '긴 암호/문자 입력' 링크에서만 연다 */
+    private fun showSetMemoPasswordDialog(d: Draft, onClose: () -> Unit = {}) {
         val isChange = !d.lockHash.isNullOrBlank()
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1675,8 +1844,9 @@ class MainActivity : FragmentActivity() {
             .setTitle(if (isChange) R.string.editor_memo_lock_change else R.string.editor_memo_lock_set_title)
             .setView(col)
             .setPositiveButton(R.string.action_save, null)
-            .setNegativeButton(R.string.common_cancel, null)
+            .setNegativeButton(R.string.common_cancel) { _, _ -> onClose() }
             .create()
+        dlg.setOnCancelListener { onClose() }
         dlg.setOnShowListener {
             val okBtn = dlg.getButton(AlertDialog.BUTTON_POSITIVE)
             okBtn.setOnClickListener {
@@ -1702,6 +1872,7 @@ class MainActivity : FragmentActivity() {
                                 d.lockHash = fields.hash
                                 d.lockIterations = fields.iterations
                                 d.lockHint = fields.hint
+                                d.lockDigits = PinKeypad.formatOf(p1)
                                 try {
                                     dlg.dismiss()
                                 } catch (_: Throwable) {
@@ -1710,6 +1881,7 @@ class MainActivity : FragmentActivity() {
                                     renderEditorLockRow()
                                     showToast(R.string.editor_memo_lock_set_done)
                                 }
+                                onClose()
                             }
                         }
                     }
@@ -1895,9 +2067,10 @@ class MainActivity : FragmentActivity() {
 
     private fun signature(
         title: String, body: String, tagsText: String, pinned: Boolean, isSecret: Boolean, photoIds: List<String>,
-        lockSalt: String? = null, lockHash: String? = null, lockIterations: Int = 0, lockHint: String? = null
+        lockSalt: String? = null, lockHash: String? = null, lockIterations: Int = 0, lockHint: String? = null,
+        lockDigits: Int = PinKeypad.FORMAT_UNKNOWN
     ): String =
-        "$title\u0000$body\u0000$tagsText\u0000$pinned\u0000$isSecret\u0000${photoIds.joinToString(",")}\u0000$lockSalt\u0000$lockHash\u0000$lockIterations\u0000$lockHint"
+        "$title\u0000$body\u0000$tagsText\u0000$pinned\u0000$isSecret\u0000${photoIds.joinToString(",")}\u0000$lockSalt\u0000$lockHash\u0000$lockIterations\u0000$lockHint\u0000$lockDigits"
 
     private fun openNewMemo() {
         val now = System.currentTimeMillis()
@@ -1917,8 +2090,16 @@ class MainActivity : FragmentActivity() {
     private fun openMemo(m: MemoRecord) {
         // 잠긴 메모(개별 비밀번호 또는 비밀 메모)는 10분 빠른 확인 중이 아니면 먼저 확인한다
         if (m.isLocked && !isQuickUnlocked()) {
-            showMemoUnlockDialog(m, allowMasterSwitch = m.hasIndividualLock && PinHasher.decode(prefs.pinHash) != null) {
-                openMemoUnlocked(m)
+            var record = m
+            showMemoUnlockDialog(
+                record,
+                allowMasterSwitch = m.hasIndividualLock && PinHasher.decode(prefs.pinHash) != null,
+                onFormatLearned = { fmt ->
+                    rememberMemoLockFormat(record, fmt)
+                    record = record.copy(lockDigits = fmt)
+                }
+            ) {
+                openMemoUnlocked(record)
             }
             return
         }
@@ -1938,12 +2119,13 @@ class MainActivity : FragmentActivity() {
             originalPhotoIds = m.photoIds.toSet(),
             originalSignature = signature(
                 m.title, m.body, tagsText, m.pinned, m.isSecret, m.photoIds,
-                m.lockSalt, m.lockHash, m.lockIterations, m.lockHint
+                m.lockSalt, m.lockHash, m.lockIterations, m.lockHint, m.lockDigits
             ),
             lockSalt = m.lockSalt,
             lockHash = m.lockHash,
             lockIterations = m.lockIterations,
-            lockHint = m.lockHint
+            lockHint = m.lockHint,
+            lockDigits = m.lockDigits
         )
         showEditor()
     }
@@ -1951,6 +2133,7 @@ class MainActivity : FragmentActivity() {
     private fun showEditor() {
         val d = draft ?: run { showList(); return }
         currentScreen = SCREEN_EDITOR
+        clearModalPinState()
         screenHost.removeAllViews()
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(pal.bg) }
@@ -2062,7 +2245,16 @@ class MainActivity : FragmentActivity() {
                     .setTitle(R.string.editor_secret_need_pin_title)
                     .setMessage(R.string.editor_secret_need_pin_msg)
                     .setPositiveButton(R.string.editor_secret_need_pin_confirm) { _, _ ->
-                        showCreateMasterPinDialog { ok ->
+                        showCreateMasterPinFlow(
+                            restore = {
+                                if (currentScreen == SCREEN_EDITOR && draft != null) {
+                                    collectEditorIntoDraft()
+                                    showEditor()
+                                } else {
+                                    showList()
+                                }
+                            }
+                        ) { ok ->
                             if (ok && currentScreen == SCREEN_EDITOR && draft != null) {
                                 editorSecretSwitch?.isChecked = true
                             }
@@ -2253,7 +2445,7 @@ class MainActivity : FragmentActivity() {
     private fun hasEditorChanges(d: Draft): Boolean =
         signature(
             d.title, d.body, d.tagsText, d.pinned, d.isSecret, d.photos.map { it.photoId },
-            d.lockSalt, d.lockHash, d.lockIterations, d.lockHint
+            d.lockSalt, d.lockHash, d.lockIterations, d.lockHint, d.lockDigits
         ) != d.originalSignature
 
     private fun parseTags(text: String): List<String> =
@@ -2286,7 +2478,8 @@ class MainActivity : FragmentActivity() {
             lockSalt = d.lockSalt,
             lockHash = d.lockHash,
             lockIterations = d.lockIterations,
-            lockHint = d.lockHint
+            lockHint = d.lockHint,
+            lockDigits = d.lockDigits
         )
         val removedPhotos = d.originalPhotoIds - memo.photoIds.toSet()
         val draftId = d.id
@@ -2668,6 +2861,7 @@ class MainActivity : FragmentActivity() {
 
     private fun showSettings() {
         currentScreen = SCREEN_SETTINGS
+        clearModalPinState()
         screenHost.removeAllViews()
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(pal.bg) }
@@ -2699,7 +2893,7 @@ class MainActivity : FragmentActivity() {
                 getString(if (hasPin) R.string.settings_change_pin else R.string.settings_master_pin_create),
                 if (hasPin) null else getString(R.string.settings_master_pin_none)
             ) {
-                if (hasPin) showChangePinCurrent() else showCreateMasterPinDialog { showSettings() }
+                if (hasPin) showChangePinCurrent() else showCreateMasterPinFlow(restore = { showSettings() })
             }
         )
 
@@ -2722,7 +2916,7 @@ class MainActivity : FragmentActivity() {
             if (checked) {
                 if (PinHasher.decode(prefs.pinHash) == null) {
                     // PIN 이 없으면 먼저 만들어야 전체 잠금을 켤 수 있다
-                    showCreateMasterPinDialog { ok ->
+                    showCreateMasterPinFlow(restore = { showSettings() }) { ok ->
                         if (ok) {
                             prefs.appLockEnabled = true
                             showToast(R.string.settings_app_lock_on_toast)

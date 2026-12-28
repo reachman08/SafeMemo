@@ -1,6 +1,7 @@
 package com.jihoon.safememo
 
 import android.content.Context
+import com.jihoon.safememo.core.PinKeypad
 
 /**
  * 앱 환경 설정 (SharedPreferences).
@@ -14,6 +15,16 @@ class AppPrefs(context: Context) {
         get() = sp.getString(KEY_PIN, null)
         set(value) {
             sp.edit().putString(KEY_PIN, value).apply()
+        }
+
+    /**
+     * v1.2.0: 저장된 앱 기본 PIN 의 형식 — PinKeypad.FORMAT_FOUR_DIGITS / FORMAT_LONG / FORMAT_UNKNOWN.
+     * v1.1.0 에서 만든 PIN 은 FORMAT_UNKNOWN 이라 숫자 키패드와 함께 '긴 암호/입력' 링크를 보여 준다.
+     */
+    var pinFormat: Int
+        get() = sp.getInt(KEY_PIN_FORMAT, PinKeypad.FORMAT_UNKNOWN)
+        set(value) {
+            sp.edit().putInt(KEY_PIN_FORMAT, value).apply()
         }
 
     var biometricEnabled: Boolean
@@ -55,6 +66,7 @@ class AppPrefs(context: Context) {
     companion object {
         const val PREF_FILE = "safememo_prefs"
         const val KEY_PIN = "pin_hash"
+        const val KEY_PIN_FORMAT = "pin_format"
         const val KEY_BIO = "biometric_enabled"
         const val KEY_DARK = "dark_theme"
         const val KEY_LANG = "app_language"

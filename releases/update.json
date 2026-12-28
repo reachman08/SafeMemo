@@ -1,11 +1,11 @@
 {
-  "latestVersionCode": 2,
-  "latestVersionName": "1.1.0",
-  "apkUrl": "https://github.com/reachman08/SafeMemo/raw/main/releases/SecretMemo-v1.1.0.apk",
-  "sha256": "3f646593f398867d027743a0949b74d82ce3525333769f4af6b86853d9849156",
-  "sizeBytes": 5601630,
-  "releasedAt": "2026-12-28T13:20:00+09:00",
-  "notes_ko": "v1.1.0 업데이트\n① 메모마다 개별 비밀번호(🔑 이 메모 개별 비밀번호): 4자 이상 + 선택 힌트, 변경·해제 가능, 원문 없이 salt+해시만 저장\n② 잠긴 메모는 목록에서 제목·🔒/🔑·저장 날짜만 표시하고, 열 때 잠금을 확인합니다\n③ 암호 확인 간소화: 목록 왼쪽 위 ‘🔓 빠른 확인’ 한 번으로 10분간 해제 유지(⏱), ‘🔒 지금 잠그기’로 즉시 잠금\n④ 잠긴 메모 열기 창: 👆 지문으로 바로 열기(켜져 있으면 자동), 👁 비밀번호 보기/숨기기, 앱 기본 PIN으로 열기, ⏱ 10분간 해제 유지\n⑤ 설정에 ‘앱 시작 시 전체 잠금’ 추가(기본 꺼짐 → 일반 메모는 바로 열림) + 앱 기본 PIN 만들기\n⑥ 새 앱 아이콘: 노트 + 펜 + 자물쇠/열쇠\n기존 메모·사진·PIN은 그대로 유지됩니다(덮어쓰기 설치).",
-  "notes_en": "v1.1.0 update\n1) Per-memo password (🔑 Password for this memo only): 4+ characters + optional hint, change or remove, stored only as salt + hash\n2) Locked memos show only the title, 🔒/🔑 and saved date in the list, and ask to unlock when opened\n3) Streamlined unlock: tap ‘🔓 Quick unlock’ at the top-left to stay unlocked for 10 minutes (⏱); tap ‘🔒 Lock now’ to lock immediately\n4) Locked-memo prompt: 👆 Open with fingerprint (auto when enabled), 👁 show/hide password, open with app PIN, ⏱ stay unlocked for 10 min\n5) Settings: ‘Lock the whole app at startup’ (off by default, so normal memos open right away) + create app PIN\n6) New app icon: notebook + pen + lock/key\nExisting memos, photos and PIN are kept (overwrite install).",
-  "notes_ja": "v1.1.0 アップデート\n① メモごとの個別パスワード（🔑 このメモ専用のパスワード）：4文字以上＋任意のヒント、変更・解除可能、ソルト＋ハッシュのみ保存\n② ロックされたメモは一覧ではタイトル・🔒/🔑・保存日時のみ表示し、開くときにロック解除を確認します\n③ 確認を簡略化：一覧左上の「🔓 クイック確認」で10分間そのまま開ける（⏱）、「🔒 今すぐロック」で即時ロック\n④ ロックされたメモを開く画面：👆 指紋ですぐ開く（オンなら自動）、👁 パスワード表示/非表示、アプリの基本PINで開く、⏱ 10分間ロック解除を維持\n⑤ 設定に「起動時にアプリ全体をロック」を追加（既定はオフ → 通常のメモはすぐ開く）＋アプリの基本PINを作成\n⑥ 新しいアプリアイコン：ノート＋ペン＋鍵\n既存のメモ・写真・PINはそのまま維持されます（上書きインストール）。"
+  "latestVersionCode": 3,
+  "latestVersionName": "1.2.0",
+  "apkUrl": "https://github.com/reachman08/SafeMemo/raw/main/releases/SecretMemo-v1.2.0.apk",
+  "sha256": "ec481dc990f0b1a696a0b749bc80c06113fca73d9c1ccf9e88089f64c06a7206",
+  "sizeBytes": 5667394,
+  "releasedAt": "2026-12-28T13:52:00+09:00",
+  "notes_ko": "v1.2.0 업데이트\n① 비밀번호 입력창을 카카오톡·은행 앱 스타일의 전체 화면 4자리 숫자 키패드로 바꿨습니다\n② 확인 버튼이 없습니다 — 4번째 숫자를 누르면 바로 확인되어 열립니다\n③ 틀리면 4개의 점이 짧게 흔들리고 오류 문구를 보여 준 뒤 지워져 바로 다시 입력할 수 있습니다\n④ 위쪽: ✕ + 제목, 안내 문구(비밀메모 암호를 입력해주세요.), 4개의 둥근 점, 힌트·👆 지문으로 열기·앱 기본 PIN 전환·⏱ 10분간 해제 유지\n⑤ 아래쪽: 1~9 숫자, [전체 지움] 0 [삭제] — 흰 바탕에 얇은 구분선, 큰 숫자\n⑥ 잠긴 메모 열기 · 🔓 빠른 확인 · 앱 시작 시 전체 잠금 · 앱 기본 PIN 만들기/변경 · 이 메모 개별 비밀번호 설정 모두 같은 키패드로 통일\n⑦ 예전에 정한 5~6자리 PIN이나 문자 비밀번호는 '긴 암호/문자 입력' 링크로 그대로 열 수 있습니다\n기존 메모·사진·PIN·앱 아이콘은 그대로 유지됩니다(덮어쓰기 설치).",
+  "notes_en": "v1.2.0 update\n1) The password screen is now a clean full-screen 4-digit numeric keypad (KakaoTalk/banking app style)\n2) No confirm button — the 4th digit is checked automatically and opens right away\n3) On a wrong PIN the 4 dots shake briefly, an error message appears, and the dots clear so you can retype immediately\n4) Top: ✕ + title, prompt (Enter your SecretMemo PIN.), 4 round dots, hint · 👆 Open with fingerprint · switch to app PIN · ⏱ Stay unlocked for 10 min\n5) Bottom: 1–9 digits, [Clear all] 0 [Delete] — white surface, hairline dividers, large digits\n6) The same keypad is used for locked memos, Quick unlock, app-start lock, creating/changing the app PIN, and setting a per-memo password\n7) Legacy 5–6 digit PINs and text passwords still open through the 'Enter a longer password' link\nExisting memos, photos and PINs are kept (overwrite install).",
+  "notes_ja": "v1.2.0 アップデート\n① 暗証番号の入力画面をカカオトーク・銀行アプリ風の全画面4桁数字キーパッドにしました\n② 確認ボタンはありません — 4桁目の数字を押すとすぐに確認して開きます\n③ 間違えると4つの丸が短く揺れてエラー表示のあと消え、すぐ入力し直せます\n④ 上部：✕＋タイトル、案内文（秘密メモの暗証番号を入力してください。）、4つの丸、ヒント・👆 指紋で開く・アプリの基本PINへの切替・⏱ 10分間ロック解除を維持\n⑤ 下部：1〜9の数字、[全消去] 0 [削除] — 白地に細い区切り線、大きな数字\n⑥ ロックされたメモを開く・🔓 クイック確認・起動時のアプリ全体ロック・アプリの基本PINの作成/変更・このメモ専用パスワードの設定を同じキーパッドに統一\n⑦ 以前に設定した5〜6桁のPINや文字パスワードは「長いパスワードを入力」リンクからそのまま開けます\n既存のメモ・写真・PIN・アプリアイコンはそのまま維持されます（上書きインストール）。"
 }
