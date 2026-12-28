@@ -1,0 +1,10 @@
+{
+  "latestVersionCode": 1,
+  "latestVersionName": "1.0.0",
+  "apkUrl": "https://github.com/reachman08/SafeMemo/raw/main/releases/SecretMemo-v1.0.0.apk",
+  "sha256": "cd56d9303d1f03c9aa574324a25eb3ad52536c31b8d3b811666c6e899926e184",
+  "releasedAt": "2026-12-28T12:00:00+09:00",
+  "notes_ko": "첫 릴리스 v1.0.0\n① PIN(4~6자리) + 지문/얼굴 잠금 해제, 백그라운드 전환 시 자동 잠금, 화면 캡처 차단\n② 메모·사진 AES-256-GCM 암호화(Android Keystore 키)\n③ 사진 첨부 + 사진 설명 입력, 편집 화면 인라인 표시, 전체 화면 핀치 줌 뷰어\n④ 비밀 메모: 목록에서 제목만 표시(본문·사진·설명 숨김)\n⑤ 만든 날·저장일(YYYY-MM-DD HH:mm) 표시, 핀 고정·검색·#태그\n⑥ 한국어/English/日本語 + 시스템 기본 언어 선택\n⑦ 구글 드라이브/BeeFiles 암호화 백업·복원 + 공유(ACTION_SEND)\n⑧ GitHub 업데이트 확인(수동 버튼, 설정에서만 접속)",
+  "notes_en": "First release v1.0.0\n1) PIN (4–6 digits) + fingerprint/face unlock, auto-lock when backgrounded, FLAG_SECURE screen capture blocking\n2) AES-256-GCM encryption for memos and photos (Android Keystore key)\n3) Photo attachments with captions, inline in the editor, full-screen pinch-zoom viewer\n4) Secret Memo: list shows the title only (hides body, photos, captions)\n5) Created and saved date (YYYY-MM-DD HH:mm), pin to top, search, #tags\n6) 한국어 / English / 日本語 + System default language selector\n7) Encrypted backup/restore to Google Drive / BeeFiles + share (ACTION_SEND)\n8) Manual GitHub update check (button in Settings only)",
+  "notes_ja": "初回リリース v1.0.0\n① PIN（4〜6桁）＋指紋・顔認証、バックグラウンドで自動ロック、画面キャプチャブロック（FLAG_SECURE）\n② メモ・写真を AES-256-GCM で暗号化（Android Keystore 鍵）\n③ 写真添付＋写真の説明入力、編集画面にインライン表示、全画面ピンチズームビューア\n④ 秘密メモ：一覧ではタイトルのみ表示（本文・写真・説明を隠す）\n⑤ 作成日時・保存日時（YYYY-MM-DD HH:mm）表示、ピン留め・検索・#タグ\n⑥ 한국어 / English / 日本語 ＋ システム既定の言語選択\n⑦ Google ドライブ・BeeFiles への暗号化バックアップ・復元＋共有（ACTION_SEND）\n⑧ GitHub アップデート確認（設定のボタンを押した時のみ接続）"
+}

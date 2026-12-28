@@ -1,0 +1,2618 @@
+package com.jihoon.safememo
+
+import android.app.AlertDialog
+import android.app.LocaleManager
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Outline
+import android.graphics.Typeface
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.LocaleList
+import android.os.SystemClock
+import android.provider.MediaStore
+import android.text.Editable
+import android.text.InputType
+import android.text.TextUtils
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewOutlineProvider
+import android.view.WindowInsets
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.Switch
+import android.widget.TextView
+import android.widget.Toast
+import androidx.biometric.BiometricPrompt
+import androidx.fragment.app.FragmentActivity
+import com.jihoon.safememo.core.ArchiveCodec
+import com.jihoon.safememo.core.ArchiveData
+import com.jihoon.safememo.core.ArchiveMerger
+import com.jihoon.safememo.core.ArchivePhoto
+import com.jihoon.safememo.core.BackupCrypto
+import com.jihoon.safememo.core.MemoRecord
+import com.jihoon.safememo.core.PhotoRef
+import com.jihoon.safememo.core.PinHasher
+import com.jihoon.safememo.core.UpdateSecurity
+import com.jihoon.safememo.core.WrongBackupPasswordException
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+import kotlin.math.ceil
+
+/**
+ * 비밀메모(SecretMemo) — 메인 화면 하나에서 화면 전환을 관리하는 단일 Activity.
+ *
+ * 화면: 잠금(PIN/생체) · PIN 설정 · 목록 · 편집 · 사진 뷰어 · 설정 · PIN 변경
+ * 보안: FLAG_SECURE(화면 캡처/최근 앱 미리보기 차단), 백그라운드 전환 시 자동 잠금.
+ *       외부 화면(포토 피커, SAF 파일 선택/생성, 시스템 설치기, 공유 창)을 여는 동안에는
+ *       Session.skipAutoLock 카운터로 자동 잠금을 잠시 건너뛴다.
+ * 언어: 한국어(기본)/English/日本語 + 시스템 기본 — 설정에서 즉시 변경.
+ */
+class MainActivity : FragmentActivity() {
+
+    companion object {
+        private const val REQ_PICK_PHOTOS = 1001
+        private const val REQ_EXPORT_BACKUP = 1002
+        private const val REQ_IMPORT_BACKUP = 1003
+
+        private const val SCREEN_LOCK = "lock"
+        private const val SCREEN_SETUP = "setup"
+        private const val SCREEN_LIST = "list"
+        private const val SCREEN_EDITOR = "editor"
+        private const val SCREEN_VIEWER = "viewer"
+        private const val SCREEN_SETTINGS = "settings"
+        private const val SCREEN_CHANGE_PIN = "changepin"
+
+        private const val MAX_PICK = 10
+        private const val MAX_ATTEMPTS = 5
+        private const val LOCKOUT_MS = 15_000L
+        private const val THUMB_PX = 768
+
+        private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
+        private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+
+        /** 화면 회전/테마/언어 재생성 사이에 유지되는 세션 상태 (프로세스가 죽으면 초기화 → 다시 잠금) */
+        private object Session {
+            var unlocked = false
+            var pendingScreen: String? = null
+            var skipAutoLock = 0
+        }
+
+        /** 무거운 암호화/파일 작업용 공용 워커 스레드 하나 (앱 전체 공유) */
+        private val worker = Executors.newSingleThreadExecutor()
+    }
+
+    private lateinit var prefs: AppPrefs
+    private lateinit var vault: VaultStore
+    private lateinit var pal: Palette
+    private val main = Handler(Looper.getMainLooper())
+
+    private lateinit var rootFrame: FrameLayout
+    private lateinit var screenHost: FrameLayout
+
+    private var currentScreen: String = SCREEN_LOCK
+
+    // 잠금 입력 상태
+    private var failCount = 0
+    private var lockUntil = 0L
+    private var pendingAutoBiometric = false
+
+    // 데이터
+    private val memos = mutableListOf<MemoRecord>()
+    private var searchQuery = ""
+    private var activeTag: String? = null
+    private val thumbCache = HashMap<String, Bitmap>()
+    private val thumbLoading = HashSet<String>()
+
+    // 목록 화면 뷰
+    private var listCardsHost: LinearLayout? = null
+    private var listTagRow: LinearLayout? = null
+    private var listTagScroll: HorizontalScrollView? = null
+    private var listCountLabel: TextView? = null
+
+    // 편집 화면
+    private class DraftPhoto(
+        val photoId: String,
+        val fileName: String,
+        var caption: String,
+        val isNew: Boolean
+    )
+
+    private class Draft(
+        val id: String,
+        val createdAt: Long,
+        val updatedAt: Long,
+        val isNew: Boolean,
+        var title: String,
+        var body: String,
+        var tagsText: String,
+        var pinned: Boolean,
+        var isSecret: Boolean,
+        val photos: MutableList<DraftPhoto>,
+        val originalPhotoIds: Set<String>,
+        val originalSignature: String
+    )
+
+    private var draft: Draft? = null
+    private var editorTitleEt: EditText? = null
+    private var editorBodyEt: EditText? = null
+    private var editorTagsEt: EditText? = null
+    private var editorPinSwitch: Switch? = null
+    private var editorSecretSwitch: Switch? = null
+    private var editorPhotosHeader: TextView? = null
+    private var editorPhotosContainer: LinearLayout? = null
+    private var editorSaveBtn: TextView? = null
+
+    // 뷰어
+    private class ViewerPhoto(val id: String, val caption: String)
+
+    private var viewerPhotos: List<ViewerPhoto> = emptyList()
+    private var viewerIndex = 0
+    private var viewerOnClose: (() -> Unit)? = null
+    private var viewerImageView: ZoomableImageView? = null
+    private var viewerBitmap: Bitmap? = null
+    private var viewerToken = 0
+
+    // PIN 설정 임시값
+    private var setupFirstPin: String? = null
+
+    // 백업/업데이트 대기 상태
+    private var pendingBackupPassword: CharArray? = null
+    private var pendingImportBytes: ByteArray? = null
+    private var pendingApkFile: File? = null
+    private var updateCheckInProgress = false
+    private var updateDownloadInProgress = false
+    private var onReturnFromInstallSettings: (() -> Unit)? = null
+
+    // 다이얼로그/진행 표시
+    private val shownDialogs = mutableListOf<AlertDialog>()
+    private var progressDialog: AlertDialog? = null
+    private var progressTitleView: TextView? = null
+    private var progressBarView: ProgressBar? = null
+
+    // ---------------------------------------------------------------- lifecycle
+
+    override fun attachBaseContext(newBase: Context) {
+        val lang = try {
+            newBase.getSharedPreferences(AppPrefs.PREF_FILE, Context.MODE_PRIVATE)
+                .getString(AppPrefs.KEY_LANG, AppPrefs.DEFAULT_LANG)
+        } catch (_: Throwable) {
+            null
+        } ?: AppPrefs.DEFAULT_LANG
+        super.attachBaseContext(LocaleHelper.wrap(newBase, lang))
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        prefs = AppPrefs(this)
+        setTheme(if (prefs.darkTheme) R.style.Theme_SafeMemo_Dark else R.style.Theme_SafeMemo_Light)
+        super.onCreate(savedInstanceState)
+
+        // 화면 캡처·최근 앱 미리보기 차단
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        window.setDecorFitsSystemWindows(false)
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+
+        // 재생성 직후이면 재생성 때 남은 자동 잠금 건너뛰기 표시를 정리
+        if (Session.skipAutoLock > 0) Session.skipAutoLock--
+
+        pal = paletteFor(prefs.darkTheme)
+        vault = VaultStore(this)
+
+        rootFrame = FrameLayout(this).apply { setBackgroundColor(pal.bg) }
+        rootFrame.setOnApplyWindowInsetsListener { v, insets ->
+            val bars = insets.getInsets(WindowInsets.Type.systemBars())
+            val ime = insets.getInsets(WindowInsets.Type.ime())
+            v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+            insets
+        }
+        screenHost = FrameLayout(this)
+        rootFrame.addView(screenHost, FrameLayout.LayoutParams(MATCH, MATCH))
+        setContentView(rootFrame)
+
+        syncSystemLocale(prefs.appLanguage)
+        cleanupOldShareFilesAsync()
+
+        if (Session.unlocked) {
+            val target = Session.pendingScreen
+            Session.pendingScreen = null
+            loadMemosAsync()
+            if (target == SCREEN_SETTINGS) showSettings() else showList()
+        } else {
+            val stored = PinHasher.decode(prefs.pinHash)
+            if (stored == null) showPinSetup(1, null) else showLockScreen(autoBiometric = true)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val action = onReturnFromInstallSettings
+        onReturnFromInstallSettings = null
+        if (action != null && AppUpdateManager.canInstallPackages(this)) {
+            action()
+        }
+        if (pendingAutoBiometric) {
+            pendingAutoBiometric = false
+            if (currentScreen == SCREEN_LOCK && !Session.unlocked && prefs.biometricEnabled &&
+                BiometricHelper.canAuthenticate(this)
+            ) {
+                main.postDelayed({
+                    if (currentScreen == SCREEN_LOCK && !Session.unlocked && !isFinishing) launchBiometricFromLock()
+                }, 300)
+            }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (Session.skipAutoLock > 0) {
+            Session.skipAutoLock--
+            return
+        }
+        if (Session.unlocked) lockNow()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        when (currentScreen) {
+            SCREEN_EDITOR -> requestEditorBack()
+            SCREEN_VIEWER -> closeViewer()
+            SCREEN_SETTINGS -> showList()
+            SCREEN_CHANGE_PIN -> showSettings()
+            SCREEN_LIST -> {
+                lockNow()
+                @Suppress("DEPRECATION")
+                super.onBackPressed()
+            }
+            else -> {
+                @Suppress("DEPRECATION")
+                super.onBackPressed()
+            }
+        }
+    }
+
+    private fun syncSystemLocale(lang: String) {
+        try {
+            val lm = getSystemService(LocaleManager::class.java)
+            val desired = if (lang == "system") LocaleList.getEmptyLocaleList() else LocaleList.forLanguageTags(lang)
+            if (lm.applicationLocales != desired) lm.applicationLocales = desired
+        } catch (_: Throwable) {
+        }
+    }
+
+    /** 이전에 공유용으로 만든 cacheDir/backup 임시 파일 정리 (앱을 다시 열 때) */
+    private fun cleanupOldShareFilesAsync() {
+        worker.execute {
+            try {
+                File(cacheDir, "backup").listFiles()?.forEach { it.delete() }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun dp(v: Int): Int = Ui.dp(this, v)
+
+    private fun lpMatch(h: Int = WRAP) = LinearLayout.LayoutParams(MATCH, h)
+    private fun lpWrap() = LinearLayout.LayoutParams(WRAP, WRAP)
+    private fun square(px: Int) = LinearLayout.LayoutParams(px, px)
+
+    private fun showToast(res: Int) {
+        Toast.makeText(this, res, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showToast(text: String) {
+        Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun roundOutline(radiusDp: Int) = object : ViewOutlineProvider() {
+        override fun getOutline(view: View, outline: Outline) {
+            outline.setRoundRect(0, 0, view.width, view.height, dp(radiusDp).toFloat())
+        }
+    }
+
+    private fun rippleOnAccent(): Int = 0x40FFFFFF
+
+    // ---------------------------------------------------------------- dialogs
+
+    private fun track(dialog: AlertDialog): AlertDialog {
+        shownDialogs.add(dialog)
+        dialog.setOnDismissListener { shownDialogs.remove(dialog) }
+        return dialog
+    }
+
+    private fun dismissAllDialogs() {
+        for (d in shownDialogs.toList()) {
+            try {
+                d.dismiss()
+            } catch (_: Throwable) {
+            }
+        }
+        shownDialogs.clear()
+        dismissProgressDialog()
+    }
+
+    private fun dismissProgressDialog() {
+        try {
+            progressDialog?.dismiss()
+        } catch (_: Throwable) {
+        }
+        progressDialog = null
+        progressTitleView = null
+        progressBarView = null
+    }
+
+    private fun showAlertText(title: String, message: String = "", positiveRes: Int = R.string.common_ok, onPositive: (() -> Unit)? = null) {
+        val b = AlertDialog.Builder(this)
+        if (title.isNotEmpty()) b.setTitle(title)
+        if (message.isNotEmpty()) b.setMessage(message)
+        b.setPositiveButton(positiveRes) { _, _ -> onPositive?.invoke() }
+        val dlg = b.create()
+        dlg.show()
+        track(dlg)
+    }
+
+    private fun showProgressDialog(title: String, message: String, indeterminate: Boolean = true): AlertDialog {
+        dismissProgressDialog()
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(20), dp(24), dp(18))
+        }
+        val t = tv(title, 18f, pal.text, true)
+        col.addView(t, lpMatch())
+        val tint = android.content.res.ColorStateList.valueOf(pal.accent)
+        val pb = if (indeterminate) {
+            ProgressBar(this).apply {
+                isIndeterminate = true
+                indeterminateTintList = tint
+            }
+        } else {
+            ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                isIndeterminate = false
+                max = 100
+                progressTintList = tint
+            }
+        }
+        col.addView(pb, lpMatch(if (indeterminate) dp(44) else dp(12)).also { it.topMargin = dp(16) })
+        val msg = tv(message, 14f, pal.textSecondary)
+        col.addView(msg, lpMatch().also { it.topMargin = dp(12) })
+        val dlg = AlertDialog.Builder(this).setView(col).setCancelable(false).create()
+        dlg.setCanceledOnTouchOutside(false)
+        dlg.show()
+        progressDialog = dlg
+        progressTitleView = t
+        progressBarView = pb
+        return dlg
+    }
+
+    // ---------------------------------------------------------------- lock
+
+    private fun lockNow() {
+        if (!Session.unlocked) return
+        Session.unlocked = false
+        // 저장하지 않은 새 사진 파일 정리
+        draft?.let { d ->
+            for (p in d.photos) if (p.isNew) safeDeletePhotoAsync(p.photoId)
+        }
+        draft = null
+        editorTitleEt = null; editorBodyEt = null; editorTagsEt = null; editorPinSwitch = null; editorSecretSwitch = null
+        editorPhotosHeader = null; editorPhotosContainer = null; editorSaveBtn = null
+        memos.clear()
+        clearThumbCache()
+        recycleViewerBitmap()
+        dismissAllDialogs()
+        pendingBackupPassword = null
+        pendingImportBytes = null
+        showLockScreen(autoBiometric = true)
+    }
+
+    private fun clearThumbCache() {
+        for (b in thumbCache.values) {
+            try {
+                if (!b.isRecycled) b.recycle()
+            } catch (_: Throwable) {
+            }
+        }
+        thumbCache.clear()
+        thumbLoading.clear()
+    }
+
+    private fun unlockAndShowList() {
+        if (Session.unlocked) return
+        Session.unlocked = true
+        failCount = 0
+        memos.clear()
+        clearThumbCache()
+        loadMemosAsync()
+        showList()
+    }
+
+    private fun loadMemosAsync() {
+        worker.execute {
+            val loaded = try {
+                vault.loadMemos()
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            try {
+                vault.deleteOrphanPhotos(loaded.flatMap { it.photoIds }.toSet())
+            } catch (_: Throwable) {
+            }
+            main.post {
+                if (!Session.unlocked) return@post
+                memos.clear()
+                memos.addAll(loaded)
+                if (currentScreen == SCREEN_LIST) refreshList()
+            }
+        }
+    }
+
+    private inner class PinScreen(
+        val view: View,
+        val setError: (String?) -> Unit,
+        val resetInput: () -> Unit,
+        val setBusy: (Boolean) -> Unit
+    )
+
+    private fun buildPinEntryScreen(
+        heading: String,
+        desc: String,
+        confirmLabel: String,
+        showBiometric: Boolean,
+        errorMessage: String? = null,
+        footerNote: String? = null,
+        onBack: (() -> Unit)? = null,
+        onBiometric: (() -> Unit)? = null,
+        onSubmit: (String) -> Unit
+    ): PinScreen {
+        val input = StringBuilder()
+        var busy = false
+
+        val scroll = ScrollView(this).apply { isFillViewport = true; setBackgroundColor(pal.bg) }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setBackgroundColor(pal.bg)
+            setPadding(dp(22), dp(8), dp(22), dp(14))
+        }
+
+        if (onBack != null) {
+            val back = btn(
+                "← " + getString(R.string.common_back),
+                rippleBg(rounded(pal.surface2, 12f, pal.border, 1f), pal.ripple),
+                pal.text, 15f, 44
+            ).apply { setPadding(dp(14), 0, dp(14), 0); setOnClickListener { onBack() } }
+            root.addView(back, lpWrap().also { it.gravity = Gravity.START })
+        }
+
+        val headingView = tv(heading, 25f, pal.text, true, Gravity.CENTER)
+        root.addView(headingView, lpMatch().also { it.topMargin = if (onBack != null) dp(2) else dp(16) })
+        val descView = tv(desc, 16f, pal.textSecondary, false, Gravity.CENTER).apply { setLineSpacing(0f, 1.2f) }
+        root.addView(descView, lpMatch().also { it.topMargin = dp(8) })
+
+        val dotsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        val dots = (0 until 6).map {
+            TextView(this).apply {
+                textSize = 23f
+                text = "○"
+                setTextColor(pal.textTertiary)
+                gravity = Gravity.CENTER
+            }
+        }
+        dots.forEach { dotsRow.addView(it, LinearLayout.LayoutParams(dp(34), WRAP)) }
+        root.addView(dotsRow, lpMatch().also { it.topMargin = dp(12) })
+
+        val errorView = tv(errorMessage ?: "", 15f, pal.danger, true, Gravity.CENTER)
+        errorView.visibility = if (errorMessage != null) View.VISIBLE else View.INVISIBLE
+        errorView.minHeight = dp(24)
+        root.addView(errorView, lpMatch().also { it.topMargin = dp(4) })
+
+        lateinit var confirm: TextView
+        val keypadButtons = mutableListOf<TextView>()
+
+        fun refresh() {
+            for (i in dots.indices) {
+                val filled = i < input.length
+                dots[i].text = if (filled) "●" else "○"
+                dots[i].setTextColor(if (filled) pal.accent else pal.textTertiary)
+            }
+            val enabled = !busy && input.length in 4..6
+            confirm.isEnabled = enabled
+            confirm.alpha = if (enabled) 1f else 0.35f
+        }
+
+        fun submit() {
+            if (busy) return
+            if (input.length !in 4..6) return
+            onSubmit(input.toString())
+        }
+
+        fun addDigit(d: Char) {
+            if (busy) return
+            if (input.length >= 6) return
+            input.append(d)
+            refresh()
+            if (input.length == 6) submit()
+        }
+
+        fun keyBtn(label: String, bgColor: Int = pal.surface, textColor: Int = pal.text, size: Float = 24f): TextView =
+            tv(label, size, textColor, true, Gravity.CENTER).apply {
+                background = rippleBg(rounded(bgColor, 16f, pal.border, 1f), pal.ripple)
+                isClickable = true
+                isFocusable = true
+            }
+
+        val keypad = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val rows = listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"))
+        for (row in rows) {
+            val rowL = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (k in row) {
+                val b = keyBtn(k)
+                b.setOnClickListener { addDigit(k[0]) }
+                rowL.addView(b, LinearLayout.LayoutParams(0, dp(58), 1f).also { it.setMargins(dp(4), dp(4), dp(4), dp(4)) })
+                keypadButtons.add(b)
+            }
+            keypad.addView(rowL)
+        }
+        val lastRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val bioBtn = keyBtn(if (showBiometric) "👆" else "", if (showBiometric) pal.surface2 else pal.bg, pal.accent, 22f)
+        if (showBiometric && onBiometric != null) {
+            bioBtn.contentDescription = getString(R.string.lock_biometric_button)
+            bioBtn.setOnClickListener { if (!busy) onBiometric() }
+        } else {
+            bioBtn.isClickable = false
+            bioBtn.background = null
+        }
+        lastRow.addView(bioBtn, LinearLayout.LayoutParams(0, dp(58), 1f).also { it.setMargins(dp(4), dp(4), dp(4), dp(4)) })
+        val zero = keyBtn("0")
+        zero.setOnClickListener { addDigit('0') }
+        lastRow.addView(zero, LinearLayout.LayoutParams(0, dp(58), 1f).also { it.setMargins(dp(4), dp(4), dp(4), dp(4)) })
+        keypadButtons.add(zero)
+        val del = keyBtn("⌫", pal.surface2, pal.textSecondary, 20f).apply {
+            contentDescription = getString(R.string.key_backspace)
+            setOnClickListener {
+                if (!busy && input.isNotEmpty()) {
+                    input.deleteCharAt(input.length - 1)
+                    refresh()
+                }
+            }
+        }
+        lastRow.addView(del, LinearLayout.LayoutParams(0, dp(58), 1f).also { it.setMargins(dp(4), dp(4), dp(4), dp(4)) })
+        keypadButtons.add(del)
+        keypad.addView(lastRow)
+        root.addView(keypad, lpMatch().also { it.topMargin = dp(6) })
+
+        confirm = btn(
+            confirmLabel,
+            rippleBg(rounded(pal.accent, 16f), rippleOnAccent()),
+            pal.onAccent, 18f, 54
+        ).apply { setOnClickListener { submit() } }
+        root.addView(confirm, lpMatch(dp(54)).also { it.topMargin = dp(8) })
+
+        if (footerNote != null) {
+            val note = tv(footerNote, 13f, pal.textTertiary, false, Gravity.CENTER).apply { setLineSpacing(0f, 1.2f) }
+            root.addView(note, lpMatch().also { it.topMargin = dp(10) })
+        }
+
+        scroll.addView(root, ViewGroup.LayoutParams(MATCH, WRAP))
+        refresh()
+
+        return PinScreen(
+            view = scroll,
+            setError = { msg ->
+                errorView.text = msg ?: ""
+                errorView.visibility = if (msg.isNullOrEmpty()) View.INVISIBLE else View.VISIBLE
+            },
+            resetInput = {
+                input.clear()
+                refresh()
+            },
+            setBusy = { b ->
+                busy = b
+                for (k in keypadButtons) {
+                    k.isEnabled = !b
+                    k.alpha = if (b) 0.4f else 1f
+                }
+                refresh()
+            }
+        )
+    }
+
+    private fun showLockScreen(autoBiometric: Boolean) {
+        currentScreen = SCREEN_LOCK
+        screenHost.removeAllViews()
+        val stored = PinHasher.decode(prefs.pinHash)
+        if (stored == null) {
+            showPinSetup(1, null)
+            return
+        }
+        val canBio = prefs.biometricEnabled && BiometricHelper.canAuthenticate(this)
+        var holder: PinScreen? = null
+        val screen = buildPinEntryScreen(
+            heading = "🔒 " + getString(R.string.app_name),
+            desc = getString(R.string.lock_enter_pin),
+            confirmLabel = getString(R.string.key_confirm),
+            showBiometric = canBio,
+            footerNote = getString(R.string.lock_secure_note),
+            onBack = null,
+            onBiometric = { launchBiometricFromLock() }
+        ) { pin ->
+            verifyLockPin(pin, stored, holder!!)
+        }
+        holder = screen
+        screenHost.addView(screen.view)
+        if (autoBiometric && canBio) pendingAutoBiometric = true
+    }
+
+    private fun verifyLockPin(pin: String, stored: PinHasher.StoredPin, screen: PinScreen) {
+        if (SystemClock.elapsedRealtime() < lockUntil) {
+            screen.resetInput()
+            return
+        }
+        screen.setError(null)
+        screen.setBusy(true)
+        worker.execute {
+            val ok = PinHasher.verify(pin, stored)
+            main.post {
+                if (currentScreen != SCREEN_LOCK) return@post
+                if (ok) {
+                    failCount = 0
+                    screen.setBusy(false)
+                    screen.resetInput()
+                    unlockAndShowList()
+                } else {
+                    failCount++
+                    screen.resetInput()
+                    screen.setBusy(false)
+                    if (failCount >= MAX_ATTEMPTS) {
+                        failCount = 0
+                        lockUntil = SystemClock.elapsedRealtime() + LOCKOUT_MS
+                        startLockoutCountdown(screen)
+                    } else {
+                        screen.setError(getString(R.string.lock_wrong_pin))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun startLockoutCountdown(screen: PinScreen) {
+        screen.setBusy(true)
+        screen.resetInput()
+        val tick = object : Runnable {
+            override fun run() {
+                if (currentScreen != SCREEN_LOCK) return
+                val remainMs = lockUntil - SystemClock.elapsedRealtime()
+                if (remainMs <= 0) {
+                    screen.setError(null)
+                    screen.setBusy(false)
+                    screen.resetInput()
+                    return
+                }
+                val sec = ceil(remainMs / 1000.0).toInt().coerceAtLeast(1)
+                screen.setError(getString(R.string.lock_too_many_attempts, sec))
+                main.postDelayed(this, 250)
+            }
+        }
+        main.post(tick)
+    }
+
+    // ---------------------------------------------------------------- biometric
+
+    private fun launchBiometricFromLock() {
+        if (!prefs.biometricEnabled || !BiometricHelper.canAuthenticate(this)) return
+        launchBiometric(
+            title = getString(R.string.biometric_unlock_title),
+            subtitle = getString(R.string.biometric_unlock_subtitle),
+            onSuccess = {
+                if (currentScreen == SCREEN_LOCK && !Session.unlocked) unlockAndShowList()
+            },
+            onFailure = {
+                if (currentScreen == SCREEN_LOCK) showToast(R.string.biometric_failed)
+            }
+        )
+    }
+
+    private fun launchBiometric(
+        title: String,
+        subtitle: String,
+        onSuccess: () -> Unit,
+        onFailure: () -> Unit = {}
+    ) {
+        if (!BiometricHelper.canAuthenticate(this)) {
+            onFailure()
+            return
+        }
+        val executor = Executor { r -> main.post(r) }
+        val prompt = BiometricPrompt(
+            this,
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    onSuccess()
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    if (errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON &&
+                        errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
+                        errorCode != BiometricPrompt.ERROR_CANCELED
+                    ) {
+                        onFailure()
+                    }
+                }
+
+                override fun onAuthenticationFailed() {
+                    // 한 번의 지문 불일치: 프롬프트가 열린 채로 재시도 가능하므로 아무것도 하지 않는다
+                }
+            }
+        )
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle(title)
+            .setSubtitle(subtitle)
+            .setNegativeButtonText(getString(R.string.biometric_negative_pin))
+            .setAllowedAuthenticators(BiometricHelper.ALLOWED_AUTHENTICATORS)
+            .setConfirmationRequired(false)
+            .build()
+        try {
+            prompt.authenticate(info)
+        } catch (_: Throwable) {
+            onFailure()
+        }
+    }
+
+    // ---------------------------------------------------------------- PIN setup / change
+
+    private fun showPinSetup(step: Int, errorMessage: String?) {
+        currentScreen = SCREEN_SETUP
+        screenHost.removeAllViews()
+        val first = setupFirstPin
+        val desc = if (step == 1) getString(R.string.setup_pin_desc1) else getString(R.string.setup_pin_desc2)
+        val confirmLabel = if (step == 1) getString(R.string.action_next) else getString(R.string.action_save)
+        var holder: PinScreen? = null
+        val screen = buildPinEntryScreen(
+            heading = "🔒 " + getString(R.string.setup_pin_title),
+            desc = desc,
+            confirmLabel = confirmLabel,
+            showBiometric = false,
+            errorMessage = errorMessage,
+            footerNote = getString(R.string.setup_pin_note)
+        ) { pin ->
+            if (step == 1) {
+                setupFirstPin = pin
+                showPinSetup(2, null)
+            } else {
+                if (pin != first) {
+                    setupFirstPin = null
+                    showPinSetup(1, getString(R.string.setup_pin_mismatch))
+                } else {
+                    holder?.setBusy(true)
+                    worker.execute {
+                        val stored = PinHasher.create(pin, PinHasher.DEFAULT_ITERATIONS)
+                        val encoded = PinHasher.encode(stored)
+                        main.post {
+                            prefs.pinHash = encoded
+                            setupFirstPin = null
+                            showToast(R.string.setup_pin_saved)
+                            unlockAndShowList()
+                        }
+                    }
+                }
+            }
+        }
+        holder = screen
+        screenHost.addView(screen.view)
+    }
+
+    private fun showChangePinCurrent() {
+        currentScreen = SCREEN_CHANGE_PIN
+        screenHost.removeAllViews()
+        var holder: PinScreen? = null
+        val screen = buildPinEntryScreen(
+            heading = getString(R.string.pinchange_title),
+            desc = getString(R.string.pinchange_current),
+            confirmLabel = getString(R.string.common_ok),
+            showBiometric = false,
+            onBack = { showSettings() }
+        ) { pin ->
+            val stored = PinHasher.decode(prefs.pinHash)
+            if (stored == null) {
+                showSettings()
+            } else {
+                holder?.setError(null)
+                holder?.setBusy(true)
+                worker.execute {
+                    val ok = PinHasher.verify(pin, stored)
+                    main.post {
+                        if (currentScreen != SCREEN_CHANGE_PIN) return@post
+                        holder?.setBusy(false)
+                        if (ok) {
+                            showChangePinNew(null)
+                        } else {
+                            holder?.resetInput()
+                            holder?.setError(getString(R.string.lock_wrong_pin))
+                        }
+                    }
+                }
+            }
+        }
+        holder = screen
+        screenHost.addView(screen.view)
+    }
+
+    private fun showChangePinNew(errorMessage: String?) {
+        currentScreen = SCREEN_CHANGE_PIN
+        screenHost.removeAllViews()
+        val screen = buildPinEntryScreen(
+            heading = getString(R.string.pinchange_title),
+            desc = getString(R.string.pinchange_new),
+            confirmLabel = getString(R.string.action_next),
+            showBiometric = false,
+            errorMessage = errorMessage,
+            onBack = { showSettings() }
+        ) { pin ->
+            showChangePinConfirm(pin)
+        }
+        screenHost.addView(screen.view)
+    }
+
+    private fun showChangePinConfirm(firstPin: String) {
+        currentScreen = SCREEN_CHANGE_PIN
+        screenHost.removeAllViews()
+        var holder: PinScreen? = null
+        val screen = buildPinEntryScreen(
+            heading = getString(R.string.pinchange_title),
+            desc = getString(R.string.pinchange_confirm),
+            confirmLabel = getString(R.string.action_save),
+            showBiometric = false,
+            onBack = { showChangePinNew(null) }
+        ) { pin ->
+            if (pin != firstPin) {
+                showChangePinNew(getString(R.string.setup_pin_mismatch))
+            } else {
+                holder?.setBusy(true)
+                worker.execute {
+                    val stored = PinHasher.create(pin, PinHasher.DEFAULT_ITERATIONS)
+                    val encoded = PinHasher.encode(stored)
+                    main.post {
+                        prefs.pinHash = encoded
+                        showToast(R.string.pinchange_done)
+                        showSettings()
+                    }
+                }
+            }
+        }
+        holder = screen
+        screenHost.addView(screen.view)
+    }
+
+    // ---------------------------------------------------------------- list
+
+    private fun iconBtn(symbol: String, desc: String): TextView =
+        tv(symbol, 19f, pal.text, false, Gravity.CENTER).apply {
+            contentDescription = desc
+            background = rippleBg(rounded(pal.surface, 14f, pal.border, 1f), pal.ripple)
+            isClickable = true
+            isFocusable = true
+        }
+
+    private fun showList() {
+        currentScreen = SCREEN_LIST
+        screenHost.removeAllViews()
+        listCardsHost = null; listTagRow = null; listTagScroll = null; listCountLabel = null
+        editorTitleEt = null; editorBodyEt = null; editorTagsEt = null; editorPinSwitch = null; editorSecretSwitch = null
+        editorPhotosHeader = null; editorPhotosContainer = null; editorSaveBtn = null
+
+        val root = FrameLayout(this).apply { setBackgroundColor(pal.bg) }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(18), dp(10), dp(10), dp(4))
+        }
+        header.addView(tv(getString(R.string.app_name), 26f, pal.text, true), LinearLayout.LayoutParams(0, WRAP, 1f))
+        val lockBtn = iconBtn("🔒", getString(R.string.list_lock_button))
+        lockBtn.setOnClickListener { lockNow() }
+        header.addView(lockBtn, square(dp(46)))
+        val setBtn = iconBtn("⚙", getString(R.string.list_settings_desc))
+        setBtn.setOnClickListener { showSettings() }
+        header.addView(setBtn, square(dp(46)).also { it.marginStart = dp(6) })
+        col.addView(header)
+
+        val search = EditText(this).apply {
+            hint = getString(R.string.list_search_hint)
+            setHintTextColor(pal.textTertiary)
+            setTextColor(pal.text)
+            textSize = 17f
+            isSingleLine = true
+            background = rounded(pal.surface, 14f, pal.border, 1f)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            contentDescription = getString(R.string.list_search_hint)
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            inputType = InputType.TYPE_CLASS_TEXT
+        }
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                searchQuery = s?.toString() ?: ""
+                refreshList()
+            }
+        })
+        col.addView(search, lpMatch().also { it.setMargins(dp(16), dp(4), dp(16), dp(4)) })
+
+        val tagScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            visibility = View.GONE
+        }
+        val tagRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(16), dp(2), dp(16), dp(2))
+        }
+        tagScroll.addView(tagRow, ViewGroup.LayoutParams(WRAP, WRAP))
+        col.addView(tagScroll, lpMatch())
+        listTagScroll = tagScroll
+        listTagRow = tagRow
+
+        val countLabel = tv("", 13f, pal.textTertiary).apply { setPadding(dp(20), dp(2), dp(20), dp(2)) }
+        col.addView(countLabel)
+        listCountLabel = countLabel
+
+        val scroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = false }
+        val cardsHost = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(110))
+        }
+        scroll.addView(cardsHost, ViewGroup.LayoutParams(MATCH, WRAP))
+        col.addView(scroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        listCardsHost = cardsHost
+
+        root.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
+
+        // 왼손잡이 배려: 주요 동작(+ 새 메모)은 왼쪽 아래
+        val newBtn = btn(
+            getString(R.string.list_new_memo),
+            rippleBg(rounded(pal.accent, 18f), rippleOnAccent()),
+            pal.onAccent, 19f, 58
+        ).apply {
+            elevation = dp(6).toFloat()
+            setPadding(dp(26), 0, dp(26), 0)
+            setOnClickListener { openNewMemo() }
+        }
+        root.addView(newBtn, FrameLayout.LayoutParams(WRAP, dp(58), Gravity.BOTTOM or Gravity.START).also {
+            it.setMargins(dp(18), 0, 0, dp(22))
+        })
+
+        screenHost.addView(root)
+        refreshList()
+    }
+
+    private fun chip(text: String, active: Boolean, onClick: () -> Unit): TextView =
+        tv(text, 14f, if (active) pal.onAccent else pal.text, active, Gravity.CENTER).apply {
+            background = rippleBg(
+                rounded(if (active) pal.accent else pal.chip, 18f, if (active) null else pal.border, 1f),
+                pal.ripple
+            )
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onClick() }
+        }
+
+    private fun refreshList() {
+        val host = listCardsHost ?: return
+        host.removeAllViews()
+
+        // 비밀 메모의 태그는 목록 필터 칩에도 노출하지 않는다
+        val allTags = memos.filter { !it.isSecret }.flatMap { it.tags }.distinct().sorted()
+        if (activeTag != null && activeTag !in allTags) activeTag = null
+        val tagRow = listTagRow
+        if (tagRow != null) {
+            tagRow.removeAllViews()
+            if (allTags.isNotEmpty()) {
+                listTagScroll?.visibility = View.VISIBLE
+                val allChip = chip(getString(R.string.list_tag_all), activeTag == null) {
+                    activeTag = null
+                    refreshList()
+                }
+                tagRow.addView(allChip, lpWrap().also { it.setMargins(dp(4), dp(4), dp(4), dp(4)) })
+                for (t in allTags) {
+                    val c = chip("#$t", activeTag == t) {
+                        activeTag = if (activeTag == t) null else t
+                        refreshList()
+                    }
+                    tagRow.addView(c, lpWrap().also { it.setMargins(dp(4), dp(4), dp(4), dp(4)) })
+                }
+            } else {
+                listTagScroll?.visibility = View.GONE
+            }
+        }
+
+        val q = searchQuery.trim()
+        val filtered = memos.filter { m ->
+            if (m.isSecret) {
+                // 비밀 메모: 제목으로만 검색되고 태그 필터는 적용하지 않음(내용 노출 방지)
+                q.isEmpty() || m.title.contains(q, true)
+            } else {
+                (activeTag == null || activeTag in m.tags) &&
+                    (q.isEmpty() || m.title.contains(q, true) || m.body.contains(q, true) ||
+                        m.tags.any { it.contains(q, true) })
+            }
+        }.sortedWith(compareByDescending<MemoRecord> { it.pinned }.thenByDescending { it.updatedAt })
+
+        listCountLabel?.text = if (memos.isEmpty()) "" else getString(R.string.list_count, filtered.size)
+
+        if (filtered.isEmpty()) {
+            val msg = if (memos.isEmpty() && q.isEmpty() && activeTag == null) {
+                getString(R.string.list_empty)
+            } else {
+                getString(R.string.list_no_results)
+            }
+            val emptyView = tv(msg, 17f, pal.textSecondary, false, Gravity.CENTER).apply { setLineSpacing(0f, 1.3f) }
+            host.addView(emptyView, lpMatch().also { it.topMargin = dp(80) })
+            return
+        }
+        for (m in filtered) {
+            host.addView(buildCard(m), lpMatch().also { it.bottomMargin = dp(10) })
+        }
+    }
+
+    private fun buildCard(m: MemoRecord): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rippleBg(rounded(pal.surface, 16f, pal.border, 1f), pal.ripple)
+            setPadding(dp(14), dp(12), dp(8), dp(12))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { openMemo(m) }
+        }
+
+        // 썸네일: 비밀 메모면 어떤 사진도 목록에 보여 주지 않는다
+        if (!m.isSecret && m.photos.isNotEmpty()) {
+            val iv = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                background = rounded(pal.surface2, 12f)
+                clipToOutline = true
+                outlineProvider = roundOutline(12)
+                contentDescription = getString(R.string.list_card_photos_desc, m.photos.size)
+            }
+            card.addView(iv, LinearLayout.LayoutParams(dp(68), dp(68)).also { it.marginEnd = dp(12) })
+            loadThumbInto(m.photos.first().id, iv)
+        }
+
+        val textCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val titleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val titleText = if (m.title.isBlank()) getString(R.string.list_no_title) else m.title
+
+        // 제목: 조금 크고 굵게 (19sp bold)
+        val titleView = tv(titleText, 19f, pal.text, true).apply {
+            setTypeface(Typeface.DEFAULT_BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        titleRow.addView(titleView, LinearLayout.LayoutParams(0, WRAP, 1f))
+        if (m.isSecret) {
+            // 비밀 메모: 제목 + 작은 자물쇠 아이콘만
+            titleRow.addView(
+                tv("🔒", 15f, pal.accent).apply {
+                    contentDescription = getString(R.string.editor_secret_checkbox)
+                    setPadding(dp(6), 0, dp(2), 0)
+                }
+            )
+        }
+        if (m.pinned) {
+            titleRow.addView(tv("📌", 14f, pal.accent).apply { contentDescription = getString(R.string.list_pinned_badge) })
+        }
+        textCol.addView(titleRow, lpMatch())
+
+        if (!m.isSecret) {
+            // 본문: 보통 굵기(400) 16sp + 넉넉한 줄 간격
+            val previewText = if (m.body.isBlank()) getString(R.string.list_no_body) else m.body.replace('\n', ' ')
+            val preview = tv(previewText, 16f, pal.textSecondary, false).apply {
+                setTypeface(Typeface.DEFAULT, Typeface.NORMAL)
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                setLineSpacing(dp(4).toFloat(), 1.12f)
+            }
+            textCol.addView(preview, lpMatch().also { it.topMargin = dp(4) })
+        }
+
+        // 저장 날짜·시간 (YYYY-MM-DD HH:mm) — 본문(또는 제목) 아래 보조 글씨
+        val savedView = tv(getString(R.string.list_saved_at, formatDate(m.updatedAt)), 14f, pal.textSecondary, false).apply {
+            setTypeface(Typeface.DEFAULT, Typeface.NORMAL)
+            maxLines = 1
+        }
+        textCol.addView(savedView, lpMatch().also { it.topMargin = dp(5) })
+
+        if (!m.isSecret && (m.tags.isNotEmpty() || m.photos.isNotEmpty())) {
+            val meta = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            if (m.tags.isNotEmpty()) {
+                val tagText = tv(m.tags.joinToString(" ") { "#$it" }, 14f, pal.accent, true).apply {
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                }
+                meta.addView(tagText, LinearLayout.LayoutParams(0, WRAP, 1f))
+            } else {
+                meta.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+            }
+            if (m.photos.isNotEmpty()) {
+                meta.addView(
+                    tv(getString(R.string.list_photo_count, m.photos.size), 14f, pal.textSecondary),
+                    LinearLayout.LayoutParams(WRAP, WRAP).also { it.marginStart = dp(6) }
+                )
+            }
+            textCol.addView(meta, lpMatch().also { it.topMargin = dp(4) })
+        }
+
+        card.addView(textCol, LinearLayout.LayoutParams(0, WRAP, 1f))
+
+        val pinBtn = TextView(this).apply {
+            text = "📌"
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setTextColor(if (m.pinned) pal.accent else pal.textTertiary)
+            contentDescription = getString(
+                if (m.pinned) R.string.list_pin_toggle_unpin_desc else R.string.list_pin_toggle_pin_desc
+            )
+            background = rippleBg(rounded(if (m.pinned) pal.chip else Color.TRANSPARENT, 12f), pal.ripple)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { togglePin(m) }
+        }
+        card.addView(pinBtn, LinearLayout.LayoutParams(dp(44), dp(44)).also { it.marginStart = dp(4) })
+        return card
+    }
+
+    private fun togglePin(m: MemoRecord) {
+        val updated = m.copy(pinned = !m.pinned)
+        worker.execute {
+            try {
+                vault.saveMemo(updated)
+            } catch (_: Throwable) {
+            }
+            main.post {
+                val idx = memos.indexOfFirst { it.id == updated.id }
+                if (idx >= 0) memos[idx] = updated
+                if (currentScreen == SCREEN_LIST) refreshList()
+            }
+        }
+    }
+
+    private fun formatDate(ms: Long): String = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(ms))
+
+    private fun loadThumbInto(photoId: String, target: ImageView) {
+        thumbCache[photoId]?.let { bmp ->
+            if (!bmp.isRecycled) {
+                target.setImageBitmap(bmp)
+                return
+            }
+        }
+        val loadingKey = "${System.identityHashCode(target)}:$photoId"
+        if (!thumbLoading.add(loadingKey)) return
+        worker.execute {
+            val bmp = try {
+                val bytes = vault.readPhoto(photoId)
+                PhotoProcessor.decodeThumb(bytes, THUMB_PX)
+            } catch (_: Throwable) {
+                null
+            }
+            main.post {
+                thumbLoading.remove(loadingKey)
+                if (bmp == null) return@post
+                if (!Session.unlocked) {
+                    bmp.recycle()
+                    return@post
+                }
+                val cached = thumbCache[photoId]
+                if (cached == null || cached.isRecycled) {
+                    thumbCache[photoId] = bmp
+                } else {
+                    bmp.recycle()
+                }
+                val toShow = thumbCache[photoId]
+                if (toShow != null && !toShow.isRecycled) target.setImageBitmap(toShow)
+            }
+        }
+    }
+
+    private fun safeDeletePhotoAsync(photoId: String) {
+        worker.execute {
+            try {
+                vault.deletePhoto(photoId)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- editor
+
+    private fun signature(
+        title: String, body: String, tagsText: String, pinned: Boolean, isSecret: Boolean, photoIds: List<String>
+    ): String = "$title\u0000$body\u0000$tagsText\u0000$pinned\u0000$isSecret\u0000${photoIds.joinToString(",")}"
+
+    private fun openNewMemo() {
+        val now = System.currentTimeMillis()
+        draft = Draft(
+            id = UUID.randomUUID().toString(),
+            createdAt = now,
+            updatedAt = now,
+            isNew = true,
+            title = "", body = "", tagsText = "", pinned = false, isSecret = false,
+            photos = mutableListOf(),
+            originalPhotoIds = emptySet(),
+            originalSignature = signature("", "", "", false, false, emptyList())
+        )
+        showEditor()
+    }
+
+    private fun openMemo(m: MemoRecord) {
+        val tagsText = m.tags.joinToString(", ")
+        val photos = m.photos.map { DraftPhoto(it.id, it.fileName, it.caption, false) }.toMutableList()
+        draft = Draft(
+            id = m.id,
+            createdAt = m.createdAt,
+            updatedAt = m.updatedAt,
+            isNew = false,
+            title = m.title, body = m.body, tagsText = tagsText, pinned = m.pinned, isSecret = m.isSecret,
+            photos = photos,
+            originalPhotoIds = m.photoIds.toSet(),
+            originalSignature = signature(m.title, m.body, tagsText, m.pinned, m.isSecret, m.photoIds)
+        )
+        showEditor()
+    }
+
+    private fun showEditor() {
+        val d = draft ?: run { showList(); return }
+        currentScreen = SCREEN_EDITOR
+        screenHost.removeAllViews()
+
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(pal.bg) }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(10), dp(8), dp(6))
+        }
+        val backBtn = iconBtn("←", getString(R.string.common_back))
+        backBtn.setOnClickListener { requestEditorBack() }
+        header.addView(backBtn, square(dp(46)))
+        header.addView(
+            tv(getString(if (d.isNew) R.string.editor_title_new else R.string.editor_title_edit), 21f, pal.text, true),
+            LinearLayout.LayoutParams(0, WRAP, 1f).also { it.marginStart = dp(6) }
+        )
+        if (!d.isNew) {
+            val delBtn = iconBtn("🗑", getString(R.string.editor_delete))
+            delBtn.setOnClickListener { confirmDeleteMemo(d) }
+            header.addView(delBtn, square(dp(46)))
+        }
+        root.addView(header)
+
+        val scroll = ScrollView(this).apply { isFillViewport = true }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(4), dp(16), dp(16))
+        }
+
+        // 제목 입력: 22sp 굵게
+        val titleEt = EditText(this).apply {
+            hint = getString(R.string.editor_title_hint)
+            setHintTextColor(pal.textTertiary)
+            setTextColor(pal.text)
+            textSize = 22f
+            setTypeface(Typeface.DEFAULT_BOLD)
+            isSingleLine = true
+            background = rounded(pal.surface, 14f, pal.border, 1f)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setText(d.title)
+            setSelection(text.length)
+        }
+        content.addView(titleEt, lpMatch())
+
+        // 본문 입력: 보통 굵기(400) 16sp + 넉넉한 줄 간격
+        val bodyEt = EditText(this).apply {
+            hint = getString(R.string.editor_body_hint)
+            setHintTextColor(pal.textTertiary)
+            setTextColor(pal.text)
+            textSize = 16f
+            setTypeface(Typeface.DEFAULT, Typeface.NORMAL)
+            gravity = Gravity.TOP
+            minLines = 6
+            background = rounded(pal.surface, 14f, pal.border, 1f)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setLineSpacing(dp(6).toFloat(), 1.15f)
+            setText(d.body)
+        }
+        content.addView(bodyEt, lpMatch().also { it.topMargin = dp(10) })
+
+        val tagsEt = EditText(this).apply {
+            hint = getString(R.string.editor_tags_hint)
+            setHintTextColor(pal.textTertiary)
+            setTextColor(pal.text)
+            textSize = 16f
+            setTypeface(Typeface.DEFAULT, Typeface.NORMAL)
+            isSingleLine = true
+            background = rounded(pal.surface, 14f, pal.border, 1f)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setText(d.tagsText)
+        }
+        content.addView(tagsEt, lpMatch().also { it.topMargin = dp(10) })
+
+        // 만든 날 / 저장일 (YYYY-MM-DD HH:mm)
+        val dateText = if (d.isNew) {
+            getString(R.string.editor_meta_new)
+        } else {
+            getString(R.string.editor_meta_created, formatDate(d.createdAt)) + "  ·  " +
+                getString(R.string.editor_meta_updated, formatDate(d.updatedAt))
+        }
+        val dateRow = tv(dateText, 13.5f, pal.textSecondary, false).apply {
+            setTypeface(Typeface.DEFAULT, Typeface.NORMAL)
+            setLineSpacing(dp(2).toFloat(), 1.1f)
+            setPadding(dp(4), dp(2), dp(4), dp(2))
+        }
+        content.addView(dateRow, lpMatch().also { it.topMargin = dp(8) })
+
+        val pinSwitch = Switch(this).apply {
+            text = getString(R.string.editor_pin_checkbox)
+            textSize = 16f
+            setTextColor(pal.text)
+            isChecked = d.pinned
+            setPadding(dp(4), dp(6), dp(4), dp(6))
+        }
+        content.addView(pinSwitch, lpMatch().also { it.topMargin = dp(4) })
+
+        val secretSwitch = Switch(this).apply {
+            text = getString(R.string.editor_secret_checkbox)
+            textSize = 16f
+            setTextColor(pal.text)
+            isChecked = d.isSecret
+            setPadding(dp(4), dp(6), dp(4), dp(6))
+        }
+        content.addView(secretSwitch, lpMatch())
+
+        // 사진: 메모 본문 안에 인라인으로 사진 + 설명 입력란
+        val photosHeader = tv("", 16f, pal.text, true)
+        content.addView(photosHeader, lpMatch().also { it.topMargin = dp(10) })
+
+        val photosContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(photosContainer, lpMatch())
+
+        val addPhotoBtn = btn(
+            getString(R.string.editor_add_photo),
+            rippleBg(rounded(pal.surface2, 12f, pal.accent, 1.5f), pal.ripple),
+            pal.accent, 16f, 46
+        ).apply {
+            setPadding(dp(16), 0, dp(16), 0)
+            setOnClickListener { startPhotoPicker() }
+        }
+        content.addView(addPhotoBtn, LinearLayout.LayoutParams(WRAP, dp(46)).also { it.topMargin = dp(6) })
+
+        val note = tv(getString(R.string.editor_privacy_note), 13f, pal.textTertiary).apply { setLineSpacing(0f, 1.2f) }
+        content.addView(note, lpMatch().also { it.topMargin = dp(14) })
+
+        scroll.addView(content, ViewGroup.LayoutParams(MATCH, WRAP))
+        root.addView(scroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
+
+        // 하단: 저장(왼쪽, 큰 버튼) + 취소(오른쪽)
+        val bottom = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(14))
+        }
+        val saveBtn = btn(
+            getString(R.string.action_save),
+            rippleBg(rounded(pal.accent, 16f), rippleOnAccent()),
+            pal.onAccent, 19f, 56
+        ).apply { setOnClickListener { saveEditor() } }
+        bottom.addView(saveBtn, LinearLayout.LayoutParams(0, dp(56), 1f))
+        val cancelBtn = btn(
+            getString(R.string.editor_cancel),
+            rippleBg(rounded(pal.surface2, 16f, pal.border, 1f), pal.ripple),
+            pal.text, 17f, 56
+        ).apply {
+            setPadding(dp(20), 0, dp(20), 0)
+            setOnClickListener { requestEditorBack() }
+        }
+        bottom.addView(cancelBtn, LinearLayout.LayoutParams(WRAP, dp(56)).also { it.marginStart = dp(10) })
+        root.addView(bottom)
+
+        screenHost.addView(root)
+
+        editorTitleEt = titleEt
+        editorBodyEt = bodyEt
+        editorTagsEt = tagsEt
+        editorPinSwitch = pinSwitch
+        editorSecretSwitch = secretSwitch
+        editorPhotosHeader = photosHeader
+        editorPhotosContainer = photosContainer
+        editorSaveBtn = saveBtn
+        renderEditorPhotos()
+    }
+
+    private fun renderEditorPhotos() {
+        val d = draft ?: return
+        val container = editorPhotosContainer ?: return
+        editorPhotosHeader?.text = getString(R.string.editor_photos_header, d.photos.size)
+        editorPhotosHeader?.visibility = if (d.photos.isEmpty()) View.GONE else View.VISIBLE
+        container.removeAllViews()
+
+        d.photos.forEachIndexed { index, photo ->
+            val block = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = rounded(pal.surface, 16f, pal.border, 1f)
+                setPadding(dp(10), dp(10), dp(10), dp(10))
+            }
+
+            val iv = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                background = rounded(pal.surface2, 12f)
+                clipToOutline = true
+                outlineProvider = roundOutline(12)
+                contentDescription = getString(R.string.list_card_photos_desc, index + 1)
+            }
+            block.addView(iv, LinearLayout.LayoutParams(MATCH, dp(200)))
+            iv.setOnClickListener {
+                val current = draft ?: return@setOnClickListener
+                showViewer(current.photos.map { ViewerPhoto(it.photoId, it.caption) }, index) { showEditor() }
+            }
+            loadThumbInto(photo.photoId, iv)
+
+            val captionRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val captionEt = EditText(this).apply {
+                hint = getString(R.string.editor_photo_caption_hint)
+                setHintTextColor(pal.textTertiary)
+                setTextColor(pal.text)
+                textSize = 15f
+                setTypeface(Typeface.DEFAULT, Typeface.NORMAL)
+                maxLines = 3
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                background = rounded(pal.surface2, 10f, pal.border, 1f)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                setText(photo.caption)
+                setSelection(text.length)
+            }
+            captionEt.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    photo.caption = s?.toString() ?: ""
+                }
+            })
+            captionRow.addView(captionEt, LinearLayout.LayoutParams(0, WRAP, 1f))
+
+            val removeBtn = tv("✕", 18f, pal.danger, true, Gravity.CENTER).apply {
+                contentDescription = getString(R.string.editor_remove_photo_desc)
+                background = rippleBg(rounded(pal.surface2, 12f, pal.border, 1f), pal.ripple)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { removeDraftPhoto(photo) }
+            }
+            captionRow.addView(removeBtn, LinearLayout.LayoutParams(dp(44), dp(44)).also { it.marginStart = dp(8) })
+            block.addView(captionRow, lpMatch().also { it.topMargin = dp(8) })
+
+            container.addView(block, lpMatch().also { it.bottomMargin = dp(12) })
+        }
+    }
+
+    private fun removeDraftPhoto(photo: DraftPhoto) {
+        val d = draft ?: return
+        if (!d.photos.remove(photo)) return
+        if (photo.isNew) {
+            thumbCache.remove(photo.photoId)
+            safeDeletePhotoAsync(photo.photoId)
+        }
+        renderEditorPhotos()
+    }
+
+    private fun collectEditorIntoDraft() {
+        val d = draft ?: return
+        editorTitleEt?.let { d.title = it.text.toString() }
+        editorBodyEt?.let { d.body = it.text.toString() }
+        editorTagsEt?.let { d.tagsText = it.text.toString() }
+        editorPinSwitch?.let { d.pinned = it.isChecked }
+        editorSecretSwitch?.let { d.isSecret = it.isChecked }
+    }
+
+    private fun hasEditorChanges(d: Draft): Boolean =
+        signature(d.title, d.body, d.tagsText, d.pinned, d.isSecret, d.photos.map { it.photoId }) != d.originalSignature
+
+    private fun parseTags(text: String): List<String> =
+        text.split(',', '，', '、', ' ', '\n', '\t', ';')
+            .map { it.trim().trimStart('#').trim() }
+            .filter { it.isNotEmpty() }
+            .map { it.take(30) }
+            .distinct()
+            .take(30)
+
+    private fun saveEditor() {
+        val d = draft ?: return
+        collectEditorIntoDraft()
+        val title = d.title.trim()
+        val body = d.body
+        if (title.isEmpty() && body.isBlank() && d.photos.isEmpty()) {
+            showToast(R.string.editor_empty_warning)
+            return
+        }
+        val memo = MemoRecord(
+            id = d.id,
+            title = title,
+            body = body,
+            tags = parseTags(d.tagsText),
+            pinned = d.pinned,
+            isSecret = d.isSecret,
+            createdAt = d.createdAt,
+            updatedAt = System.currentTimeMillis(),
+            photos = d.photos.map { PhotoRef(it.photoId, it.fileName, it.caption.trim()) }
+        )
+        val removedPhotos = d.originalPhotoIds - memo.photoIds.toSet()
+        val draftId = d.id
+        editorSaveBtn?.isEnabled = false
+        worker.execute {
+            try {
+                vault.saveMemo(memo)
+                for (pid in removedPhotos) vault.deletePhoto(pid)
+            } catch (e: Throwable) {
+                main.post {
+                    editorSaveBtn?.isEnabled = true
+                    showAlertText(getString(R.string.editor_save_failed, e.message ?: e.javaClass.simpleName))
+                }
+                return@execute
+            }
+            main.post {
+                for (pid in removedPhotos) thumbCache.remove(pid)
+                val idx = memos.indexOfFirst { it.id == draftId }
+                if (idx >= 0) memos[idx] = memo else memos.add(memo)
+                draft = null
+                showToast(R.string.editor_saved)
+                showList()
+            }
+        }
+    }
+
+    private fun requestEditorBack() {
+        val d = draft ?: run { showList(); return }
+        collectEditorIntoDraft()
+        if (!hasEditorChanges(d)) {
+            discardDraft(d)
+            showList()
+            return
+        }
+        val dlg = AlertDialog.Builder(this)
+            .setTitle(R.string.discard_dialog_title)
+            .setMessage(R.string.discard_dialog_message)
+            .setPositiveButton(R.string.discard_dialog_confirm) { _, _ ->
+                discardDraft(d)
+                showList()
+            }
+            .setNegativeButton(R.string.common_cancel, null)
+            .create()
+        dlg.show()
+        track(dlg)
+    }
+
+    private fun discardDraft(d: Draft) {
+        for (p in d.photos) {
+            if (p.isNew) {
+                thumbCache.remove(p.photoId)
+                safeDeletePhotoAsync(p.photoId)
+            }
+        }
+        if (draft === d) draft = null
+    }
+
+    private fun confirmDeleteMemo(d: Draft) {
+        val dlg = AlertDialog.Builder(this)
+            .setTitle(R.string.delete_dialog_title)
+            .setMessage(R.string.delete_dialog_message)
+            .setPositiveButton(R.string.delete_dialog_confirm) { _, _ -> deleteMemoNow(d) }
+            .setNegativeButton(R.string.common_cancel, null)
+            .create()
+        dlg.show()
+        track(dlg)
+    }
+
+    private fun deleteMemoNow(d: Draft) {
+        val photoIds = HashSet<String>()
+        memos.firstOrNull { it.id == d.id }?.photoIds?.let { photoIds.addAll(it) }
+        photoIds.addAll(d.originalPhotoIds)
+        for (p in d.photos) if (p.isNew) photoIds.add(p.photoId)
+        draft = null
+        worker.execute {
+            try {
+                vault.deleteMemo(d.id)
+                for (p in photoIds) vault.deletePhoto(p)
+            } catch (_: Throwable) {
+            }
+            main.post {
+                for (p in photoIds) thumbCache.remove(p)
+                memos.removeAll { it.id == d.id }
+                showToast(R.string.editor_deleted)
+                showList()
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- photo picking
+
+    private fun startPhotoPicker() {
+        collectEditorIntoDraft()
+        val pm = packageManager
+        var intent = Intent(MediaStore.ACTION_PICK_IMAGES).apply {
+            type = "image/*"
+            val max = try {
+                MediaStore.getPickImagesMaxLimit()
+            } catch (_: Throwable) {
+                MAX_PICK
+            }
+            putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, max.coerceIn(1, MAX_PICK))
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        if (intent.resolveActivity(pm) == null) {
+            intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "image/*"
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
+        try {
+            Session.skipAutoLock++
+            startActivityForResult(intent, REQ_PICK_PHOTOS)
+        } catch (_: Throwable) {
+            if (Session.skipAutoLock > 0) Session.skipAutoLock--
+            showToast(R.string.editor_pick_failed)
+        }
+    }
+
+    private fun readUriBytes(uri: Uri, max: Int): ByteArray? {
+        contentResolver.openInputStream(uri)?.use { input ->
+            val baos = ByteArrayOutputStream()
+            val buf = ByteArray(64 * 1024)
+            var total = 0
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > max) throw IllegalStateException("too large")
+                baos.write(buf, 0, n)
+            }
+            return baos.toByteArray()
+        }
+        return null
+    }
+
+    private fun displayNameForPicked(uri: Uri): String {
+        var name: String? = null
+        try {
+            contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) name = c.getString(0)
+            }
+        } catch (_: Throwable) {
+        }
+        val raw = (name ?: "photo").substringAfterLast('/').substringAfterLast('\\')
+        val base = raw.substringBeforeLast('.', raw).ifBlank { "photo" }
+            .map { ch -> if (ch.isLetterOrDigit() || ch == '-' || ch == '_') ch else '_' }
+            .joinToString("").take(60).ifBlank { "photo" }
+        return "$base.jpg"
+    }
+
+    private fun handlePickedPhotos(data: Intent) {
+        val uris = mutableListOf<Uri>()
+        val clip = data.clipData
+        if (clip != null) {
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i).uri?.let { uris.add(it) }
+            }
+        } else {
+            data.data?.let { uris.add(it) }
+        }
+        if (uris.isEmpty()) return
+        val limited = uris.take(MAX_PICK)
+        showToast(R.string.editor_importing_photos)
+        worker.execute {
+            var failed = false
+            val added = mutableListOf<DraftPhoto>()
+            for (uri in limited) {
+                try {
+                    val raw = readUriBytes(uri, 60 * 1024 * 1024) ?: throw IllegalStateException("empty")
+                    val processed = PhotoProcessor.prepareForVault(raw)
+                    val pid = UUID.randomUUID().toString()
+                    val fileName = displayNameForPicked(uri)
+                    vault.savePhoto(pid, processed)
+                    added.add(DraftPhoto(pid, fileName, "", true))
+                } catch (_: Throwable) {
+                    failed = true
+                }
+            }
+            main.post {
+                val d = draft
+                if (d == null) {
+                    for (p in added) safeDeletePhotoAsync(p.photoId)
+                    return@post
+                }
+                d.photos.addAll(added)
+                if (currentScreen == SCREEN_EDITOR) renderEditorPhotos()
+                if (failed) showToast(R.string.editor_pick_failed)
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- photo viewer
+
+    private fun recycleViewerBitmap() {
+        try {
+            viewerImageView?.setBitmap(null)
+        } catch (_: Throwable) {
+        }
+        viewerImageView = null
+        try {
+            viewerBitmap?.let { if (!it.isRecycled) it.recycle() }
+        } catch (_: Throwable) {
+        }
+        viewerBitmap = null
+    }
+
+    private fun showViewer(photos: List<ViewerPhoto>, index: Int, onClose: () -> Unit) {
+        if (photos.isEmpty()) return
+        viewerPhotos = photos
+        viewerIndex = index.coerceIn(0, photos.lastIndex)
+        viewerOnClose = onClose
+        currentScreen = SCREEN_VIEWER
+        renderViewer()
+    }
+
+    private fun renderViewer() {
+        screenHost.removeAllViews()
+        recycleViewerBitmap()
+        viewerToken++
+        val token = viewerToken
+
+        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        val ziv = ZoomableImageView(this)
+        root.addView(ziv, FrameLayout.LayoutParams(MATCH, MATCH))
+        viewerImageView = ziv
+
+        val progress = ProgressBar(this).apply {
+            indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+        }
+        root.addView(progress, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.CENTER))
+
+        val errView = tv(getString(R.string.viewer_error), 16f, Color.WHITE, false, Gravity.CENTER).apply {
+            visibility = View.GONE
+        }
+        root.addView(errView, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.CENTER).also { it.setMargins(dp(24), 0, dp(24), 0) })
+
+        val overlayBg = rounded(0xCC1A1A1A.toInt(), 14f, 0x55FFFFFF, 1f)
+        val closeBtn = btn(getString(R.string.viewer_close), rippleBg(overlayBg, 0x33FFFFFF), Color.WHITE, 16f, 46).apply {
+            setPadding(dp(16), 0, dp(16), 0)
+            setOnClickListener { closeViewer() }
+        }
+        root.addView(closeBtn, FrameLayout.LayoutParams(WRAP, dp(46), Gravity.TOP or Gravity.START).also {
+            it.setMargins(dp(14), dp(14), 0, 0)
+        })
+
+        val counter = tv(getString(R.string.viewer_counter, viewerIndex + 1, viewerPhotos.size), 15f, Color.WHITE, true, Gravity.CENTER).apply {
+            background = rounded(0x99000000.toInt(), 12f)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
+        root.addView(counter, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END).also {
+            it.setMargins(0, dp(16), dp(14), 0)
+        })
+
+        // 사진 설명(캡션)이 있으면 화면 아래에 표시
+        val caption = viewerPhotos.getOrNull(viewerIndex)?.caption?.trim().orEmpty()
+        if (caption.isNotEmpty()) {
+            val capView = tv(caption, 16f, Color.WHITE, false, Gravity.CENTER).apply {
+                setTypeface(Typeface.DEFAULT, Typeface.NORMAL)
+                background = rounded(0xB3000000.toInt(), 14f, 0x33FFFFFF, 1f)
+                setPadding(dp(16), dp(12), dp(16), dp(12))
+                maxLines = 4
+                ellipsize = TextUtils.TruncateAt.END
+                setLineSpacing(dp(3).toFloat(), 1.15f)
+            }
+            val bottomMargin = if (viewerPhotos.size > 1) dp(86) else dp(24)
+            root.addView(capView, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM).also {
+                it.setMargins(dp(16), 0, dp(16), bottomMargin)
+            })
+        }
+
+        if (viewerPhotos.size > 1) {
+            val nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val prev = btn(getString(R.string.viewer_prev), rippleBg(overlayBg, 0x33FFFFFF), Color.WHITE, 16f, 48).apply {
+                setPadding(dp(18), 0, dp(18), 0)
+                isEnabled = viewerIndex > 0
+                alpha = if (viewerIndex > 0) 1f else 0.35f
+                setOnClickListener {
+                    if (viewerIndex > 0) {
+                        viewerIndex--
+                        renderViewer()
+                    }
+                }
+            }
+            nav.addView(prev, LinearLayout.LayoutParams(WRAP, dp(48)))
+            val next = btn(getString(R.string.viewer_next), rippleBg(overlayBg, 0x33FFFFFF), Color.WHITE, 16f, 48).apply {
+                setPadding(dp(18), 0, dp(18), 0)
+                isEnabled = viewerIndex < viewerPhotos.lastIndex
+                alpha = if (viewerIndex < viewerPhotos.lastIndex) 1f else 0.35f
+                setOnClickListener {
+                    if (viewerIndex < viewerPhotos.lastIndex) {
+                        viewerIndex++
+                        renderViewer()
+                    }
+                }
+            }
+            nav.addView(next, LinearLayout.LayoutParams(WRAP, dp(48)).also { it.marginStart = dp(10) })
+            root.addView(nav, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.START).also {
+                it.setMargins(dp(14), 0, 0, dp(20))
+            })
+        }
+
+        screenHost.addView(root)
+
+        val photoId = viewerPhotos[viewerIndex].id
+        worker.execute {
+            val bmp = try {
+                PhotoProcessor.decodeFull(vault.readPhoto(photoId))
+            } catch (_: Throwable) {
+                null
+            }
+            main.post {
+                if (token != viewerToken || currentScreen != SCREEN_VIEWER) {
+                    bmp?.let { if (!it.isRecycled) it.recycle() }
+                    return@post
+                }
+                if (bmp == null) {
+                    progress.visibility = View.GONE
+                    errView.visibility = View.VISIBLE
+                } else {
+                    viewerBitmap = bmp
+                    ziv.setBitmap(bmp)
+                    progress.visibility = View.GONE
+                }
+            }
+        }
+    }
+
+    private fun closeViewer() {
+        viewerToken++
+        recycleViewerBitmap()
+        val cb = viewerOnClose
+        viewerOnClose = null
+        if (cb != null) cb() else showList()
+    }
+
+    // ---------------------------------------------------------------- settings
+
+    private fun sectionHeader(text: String): TextView =
+        tv(text, 14f, pal.accent, true).apply { setPadding(dp(4), dp(18), dp(4), dp(8)) }
+
+    private fun noteText(text: String): TextView =
+        tv(text, 13f, pal.textTertiary).apply {
+            setLineSpacing(0f, 1.25f)
+            setPadding(dp(4), dp(6), dp(4), dp(2))
+        }
+
+    private fun rowButton(label: String, value: String? = null, onClick: () -> Unit): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rippleBg(rounded(pal.surface, 14f, pal.border, 1f), pal.ripple)
+            setPadding(dp(16), dp(16), dp(14), dp(16))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onClick() }
+        }
+        row.addView(tv(label, 17f, pal.text, true), LinearLayout.LayoutParams(0, WRAP, 1f).also { it.marginEnd = dp(8) })
+        if (value != null) {
+            row.addView(tv(value, 15f, pal.accent, true).also { it.setPadding(dp(4), 0, dp(8), 0) })
+        }
+        row.addView(tv("›", 22f, pal.textTertiary))
+        return row
+    }
+
+    private fun pill(label: String, active: Boolean, onClick: () -> Unit): TextView =
+        tv(label, 14f, if (active) pal.onAccent else pal.text, true, Gravity.CENTER).apply {
+            background = rippleBg(
+                rounded(if (active) pal.accent else pal.surface2, 14f, if (active) null else pal.border, 1f),
+                pal.ripple
+            )
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onClick() }
+        }
+
+    private fun showSettings() {
+        currentScreen = SCREEN_SETTINGS
+        screenHost.removeAllViews()
+
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(pal.bg) }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(10), dp(8), dp(6))
+        }
+        val backBtn = iconBtn("←", getString(R.string.settings_back))
+        backBtn.setOnClickListener { showList() }
+        header.addView(backBtn, square(dp(46)))
+        header.addView(
+            tv(getString(R.string.settings_title), 22f, pal.text, true),
+            LinearLayout.LayoutParams(0, WRAP, 1f).also { it.marginStart = dp(6) }
+        )
+        root.addView(header)
+
+        val scroll = ScrollView(this)
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(4), dp(16), dp(28))
+        }
+
+        // ---- 보안
+        col.addView(sectionHeader(getString(R.string.settings_section_security)))
+        col.addView(rowButton(getString(R.string.settings_change_pin)) { showChangePinCurrent() })
+
+        val bioAvailable = BiometricHelper.canAuthenticate(this)
+        val bioRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(pal.surface, 14f, pal.border, 1f)
+            setPadding(dp(16), dp(8), dp(12), dp(8))
+        }
+        val bioLabel = tv(
+            if (bioAvailable) getString(R.string.settings_biometric) else getString(R.string.settings_biometric_unavailable),
+            16f, if (bioAvailable) pal.text else pal.textTertiary
+        ).apply { setLineSpacing(0f, 1.1f) }
+        bioRow.addView(bioLabel, LinearLayout.LayoutParams(0, WRAP, 1f))
+        val bioSwitch = Switch(this).apply {
+            isChecked = prefs.biometricEnabled && bioAvailable
+            isEnabled = bioAvailable
+        }
+        bioSwitch.setOnCheckedChangeListener { _, checked ->
+            if (!bioAvailable) return@setOnCheckedChangeListener
+            if (checked) {
+                launchBiometric(
+                    title = getString(R.string.settings_biometric_confirm_title),
+                    subtitle = getString(R.string.settings_biometric_confirm_subtitle),
+                    onSuccess = {
+                        prefs.biometricEnabled = true
+                        showToast(R.string.settings_biometric_enabled)
+                    },
+                    onFailure = {
+                        bioSwitch.isChecked = false
+                    }
+                )
+            } else {
+                prefs.biometricEnabled = false
+                showToast(R.string.settings_biometric_disabled)
+            }
+        }
+        bioRow.addView(bioSwitch)
+        col.addView(bioRow, lpMatch().also { it.topMargin = dp(8) })
+
+        // ---- 화면
+        col.addView(sectionHeader(getString(R.string.settings_section_display)))
+        val themeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(pal.surface, 14f, pal.border, 1f)
+            setPadding(dp(16), dp(10), dp(12), dp(10))
+        }
+        themeRow.addView(tv(getString(R.string.settings_theme), 17f, pal.text), LinearLayout.LayoutParams(0, WRAP, 1f))
+        val darkBtn = pill(getString(R.string.theme_dark), prefs.darkTheme) {
+            if (!prefs.darkTheme) {
+                prefs.darkTheme = true
+                recreateKeepingUnlocked()
+            }
+        }
+        themeRow.addView(darkBtn, lpWrap())
+        val lightBtn = pill(getString(R.string.theme_light), !prefs.darkTheme) {
+            if (prefs.darkTheme) {
+                prefs.darkTheme = false
+                recreateKeepingUnlocked()
+            }
+        }
+        themeRow.addView(lightBtn, lpWrap().also { it.marginStart = dp(8) })
+        col.addView(themeRow, lpMatch().also { it.topMargin = dp(8) })
+
+        col.addView(
+            rowButton(getString(R.string.settings_language), LocaleHelper.displayName(this, prefs.appLanguage)) {
+                showLanguageDialog()
+            },
+            lpMatch().also { it.topMargin = dp(8) }
+        )
+
+        // ---- 암호화 백업 (Google 드라이브 / BeeFiles)
+        col.addView(sectionHeader(getString(R.string.settings_section_backup)))
+        col.addView(rowButton(getString(R.string.settings_backup_export)) { exportBackupFlow(shareInstead = false) })
+        col.addView(
+            rowButton(getString(R.string.settings_backup_import)) { importBackupFlow() },
+            lpMatch().also { it.topMargin = dp(8) }
+        )
+        col.addView(
+            rowButton(getString(R.string.settings_backup_share)) { exportBackupFlow(shareInstead = true) },
+            lpMatch().also { it.topMargin = dp(8) }
+        )
+        col.addView(noteText(getString(R.string.settings_backup_hint)))
+        col.addView(noteText(getString(R.string.settings_backup_note)))
+
+        // ---- 업데이트
+        col.addView(sectionHeader(getString(R.string.settings_section_update)))
+        col.addView(
+            tv(getString(R.string.settings_current_version, AppUpdateManager.currentVersionName(this)), 15f, pal.textSecondary)
+                .also { it.setPadding(dp(4), dp(2), dp(4), dp(6)) }
+        )
+        col.addView(rowButton(getString(R.string.settings_check_update)) { checkForUpdate() })
+        col.addView(noteText(getString(R.string.settings_update_note)))
+
+        // ---- 앱 정보
+        col.addView(sectionHeader(getString(R.string.settings_section_about)))
+        col.addView(
+            tv(
+                getString(
+                    R.string.settings_about_version,
+                    AppUpdateManager.currentVersionName(this),
+                    AppUpdateManager.currentVersionCode(this)
+                ),
+                16f, pal.text, true
+            ).also { it.setPadding(dp(4), dp(4), dp(4), dp(6)) }
+        )
+        col.addView(noteText(getString(R.string.settings_about_privacy)))
+        col.addView(noteText(getString(R.string.settings_about_encryption)))
+        col.addView(noteText(getString(R.string.settings_about_secure)))
+
+        scroll.addView(col)
+        root.addView(scroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        screenHost.addView(root)
+    }
+
+    private fun recreateKeepingUnlocked() {
+        Session.pendingScreen = SCREEN_SETTINGS
+        Session.skipAutoLock++
+        recreate()
+    }
+
+    private fun showLanguageDialog() {
+        val labels = arrayOf(
+            getString(R.string.lang_system),
+            getString(R.string.lang_ko),
+            getString(R.string.lang_en),
+            getString(R.string.lang_ja)
+        )
+        val tags = arrayOf("system", "ko", "en", "ja")
+        val current = tags.indexOf(prefs.appLanguage).coerceAtLeast(0)
+        val dlg = AlertDialog.Builder(this)
+            .setTitle(R.string.settings_language)
+            .setSingleChoiceItems(labels, current) { d, which ->
+                d.dismiss()
+                val tag = tags[which]
+                if (tag != prefs.appLanguage) applyLanguage(tag)
+            }
+            .setNegativeButton(R.string.common_cancel, null)
+            .create()
+        dlg.show()
+        track(dlg)
+    }
+
+    private fun applyLanguage(lang: String) {
+        prefs.appLanguage = lang
+        try {
+            val lm = getSystemService(LocaleManager::class.java)
+            lm.applicationLocales = if (lang == "system") LocaleList.getEmptyLocaleList() else LocaleList.forLanguageTags(lang)
+        } catch (_: Throwable) {
+        }
+        Session.pendingScreen = SCREEN_SETTINGS
+        Session.skipAutoLock++
+        recreate()
+    }
+
+    private fun resolvedLanguage(): String {
+        val pref = prefs.appLanguage
+        if (pref == "ko" || pref == "en" || pref == "ja") return pref
+        val loc = try {
+            resources.configuration.locales[0]?.language ?: "en"
+        } catch (_: Throwable) {
+            "en"
+        }
+        return if (loc == "ko" || loc == "ja" || loc == "en") loc else "en"
+    }
+
+    // ---------------------------------------------------------------- backup: export / share / import
+
+    private fun backupPasswordEdit(hintText: String): EditText =
+        EditText(this).apply {
+            hint = hintText
+            setHintTextColor(pal.textTertiary)
+            setTextColor(pal.text)
+            textSize = 17f
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            background = rounded(pal.surface2, 12f, pal.border, 1f)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+
+    private fun exportBackupFlow(shareInstead: Boolean) {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(8), dp(22), dp(4)) }
+        val pw = backupPasswordEdit(getString(R.string.backup_password_hint))
+        val pw2 = backupPasswordEdit(getString(R.string.backup_password_confirm_hint))
+        col.addView(pw, lpMatch())
+        col.addView(pw2, lpMatch().also { it.topMargin = dp(10) })
+        val positiveLabel = getString(if (shareInstead) R.string.backup_share_action else R.string.backup_action_export)
+        val dlg = AlertDialog.Builder(this)
+            .setTitle(if (shareInstead) R.string.backup_share_dialog_title else R.string.backup_export_dialog_title)
+            .setMessage(R.string.backup_export_dialog_message)
+            .setView(col)
+            .setPositiveButton(positiveLabel, null)
+            .setNegativeButton(R.string.common_cancel, null)
+            .create()
+        dlg.setOnShowListener {
+            dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val p1 = pw.text.toString()
+                val p2 = pw2.text.toString()
+                when {
+                    p1.length < 8 -> {
+                        pw.error = getString(R.string.backup_password_short)
+                        pw.requestFocus()
+                    }
+                    p1 != p2 -> {
+                        pw2.error = getString(R.string.backup_password_mismatch)
+                        pw2.requestFocus()
+                    }
+                    else -> {
+                        dlg.dismiss()
+                        pendingBackupPassword = p1.toCharArray()
+                        if (shareInstead) launchShareBackup() else launchCreateBackupDocument()
+                    }
+                }
+            }
+        }
+        dlg.setOnDismissListener { shownDialogs.remove(dlg) }
+        dlg.show()
+        shownDialogs.add(dlg)
+    }
+
+    private fun newBackupFileName(): String {
+        val stamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+        return getString(R.string.backup_file_name, stamp)
+    }
+
+    private fun launchCreateBackupDocument() {
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/octet-stream"
+            putExtra(Intent.EXTRA_TITLE, newBackupFileName())
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
+        try {
+            Session.skipAutoLock++
+            startActivityForResult(intent, REQ_EXPORT_BACKUP)
+        } catch (_: Throwable) {
+            if (Session.skipAutoLock > 0) Session.skipAutoLock--
+            pendingBackupPassword = null
+            showAlertText(getString(R.string.backup_export_failed, "no document picker"))
+        }
+    }
+
+    /** 같은 암호화 백업을 cacheDir/backup 에 만들어 시스템 공유 창(ACTION_SEND)으로 보낸다 (BeeFiles 등) */
+    private fun launchShareBackup() {
+        val password = pendingBackupPassword
+        pendingBackupPassword = null
+        if (password == null || password.isEmpty()) return
+        val name = newBackupFileName()
+        val snapshot = memos.toList()
+        showProgressDialog(getString(R.string.backup_export_progress_title), getString(R.string.backup_export_progress_message))
+        worker.execute {
+            try {
+                val dir = File(cacheDir, "backup").apply { mkdirs() }
+                dir.listFiles()?.forEach { it.delete() }
+                val file = File(dir, name)
+                val blob = buildEncryptedBackup(snapshot, password)
+                file.outputStream().use { out ->
+                    out.write(blob)
+                    out.flush()
+                }
+                main.post {
+                    dismissProgressDialog()
+                    if (!Session.unlocked) {
+                        file.delete()
+                        return@post
+                    }
+                    shareBackupFile(file)
+                }
+            } catch (e: Throwable) {
+                main.post {
+                    dismissProgressDialog()
+                    showAlertText(getString(R.string.backup_share_failed, e.message ?: e.javaClass.simpleName))
+                }
+            }
+        }
+    }
+
+    private fun shareBackupFile(file: File) {
+        try {
+            val uri = Uri.parse("content://${packageName}.fileprovider/backup/${file.name}")
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "application/octet-stream"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, file.name)
+                putExtra(Intent.EXTRA_TITLE, file.name)
+                clipData = ClipData.newUri(contentResolver, file.name, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(send, getString(R.string.backup_share_dialog_title)).apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            Session.skipAutoLock++
+            startActivity(chooser)
+            showToast(R.string.backup_share_chooser_hint)
+        } catch (_: Throwable) {
+            if (Session.skipAutoLock > 0) Session.skipAutoLock--
+            showAlertText(getString(R.string.backup_share_no_app))
+        }
+    }
+
+    /** 메모(암호화된 사진 + 설명 포함)를 평문 아카이브로 모아 백업 비밀번호로 AES-256-GCM 암호화 */
+    private fun buildEncryptedBackup(snapshot: List<MemoRecord>, password: CharArray): ByteArray {
+        try {
+            val photos = ArrayList<ArchivePhoto>()
+            val memosOut = ArrayList<MemoRecord>()
+            for (m in snapshot) {
+                val kept = ArrayList<PhotoRef>()
+                for (ref in m.photos) {
+                    try {
+                        val bytes = vault.readPhoto(ref.id)
+                        photos.add(ArchivePhoto(ref.id, ref.fileName, ref.caption, bytes))
+                        kept.add(ref)
+                    } catch (_: Throwable) {
+                        // 읽지 못한 사진은 목록에서 제외
+                    }
+                }
+                memosOut.add(if (kept.size == m.photos.size) m else m.copy(photos = kept))
+            }
+            val archive = ArchiveCodec.encodeArchive(ArchiveData(memosOut, photos))
+            return BackupCrypto.encrypt(archive, password, BackupCrypto.DEFAULT_ITERATIONS)
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    private fun runExport(uri: Uri) {
+        val password = pendingBackupPassword
+        pendingBackupPassword = null
+        if (password == null || password.isEmpty()) return
+        val snapshot = memos.toList()
+        showProgressDialog(getString(R.string.backup_export_progress_title), getString(R.string.backup_export_progress_message))
+        worker.execute {
+            try {
+                val blob = buildEncryptedBackup(snapshot, password)
+                val out = contentResolver.openOutputStream(uri, "wt")
+                    ?: throw IllegalStateException("cannot open output")
+                out.use {
+                    it.write(blob)
+                    it.flush()
+                }
+                val count = snapshot.size
+                val photoCount = snapshot.sumOf { it.photos.size }
+                main.post {
+                    dismissProgressDialog()
+                    showToast(getString(R.string.backup_export_success, count, photoCount))
+                }
+            } catch (e: Throwable) {
+                main.post {
+                    dismissProgressDialog()
+                    showAlertText(getString(R.string.backup_export_failed, e.message ?: e.javaClass.simpleName))
+                }
+            }
+        }
+    }
+
+    private fun importBackupFlow() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            Session.skipAutoLock++
+            startActivityForResult(intent, REQ_IMPORT_BACKUP)
+        } catch (_: Throwable) {
+            if (Session.skipAutoLock > 0) Session.skipAutoLock--
+            showAlertText(getString(R.string.backup_import_failed, "no document picker"))
+        }
+    }
+
+    private fun readImportFile(uri: Uri) {
+        worker.execute {
+            try {
+                val bytes = readUriBytes(uri, 200 * 1024 * 1024) ?: throw IllegalStateException("empty file")
+                main.post {
+                    pendingImportBytes = bytes
+                    askImportPassword()
+                }
+            } catch (e: Throwable) {
+                main.post { showAlertText(getString(R.string.backup_import_failed, e.message ?: e.javaClass.simpleName)) }
+            }
+        }
+    }
+
+    private fun askImportPassword() {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(8), dp(22), dp(4)) }
+        val pw = backupPasswordEdit(getString(R.string.backup_password_hint))
+        col.addView(pw, lpMatch())
+        val dlg = AlertDialog.Builder(this)
+            .setTitle(R.string.backup_import_password_title)
+            .setMessage(R.string.backup_import_password_message)
+            .setView(col)
+            .setPositiveButton(R.string.backup_action_import, null)
+            .setNegativeButton(R.string.common_cancel, null)
+            .create()
+        dlg.setOnShowListener {
+            dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val p = pw.text.toString()
+                if (p.isEmpty()) {
+                    pw.error = getString(R.string.backup_password_hint)
+                    return@setOnClickListener
+                }
+                dlg.dismiss()
+                runImportDecrypt(p.toCharArray())
+            }
+        }
+        dlg.setOnDismissListener { shownDialogs.remove(dlg) }
+        dlg.setOnCancelListener { pendingImportBytes = null }
+        dlg.show()
+        shownDialogs.add(dlg)
+    }
+
+    private fun runImportDecrypt(password: CharArray) {
+        val bytes = pendingImportBytes ?: return
+        showProgressDialog(getString(R.string.backup_import_progress_title), getString(R.string.backup_import_progress_message))
+        worker.execute {
+            try {
+                val plain = BackupCrypto.decrypt(bytes, password)
+                password.fill('\u0000')
+                val archive = ArchiveCodec.decodeArchive(plain)
+                main.post {
+                    dismissProgressDialog()
+                    pendingImportBytes = null
+                    if (archive.memos.isEmpty() && archive.photos.isEmpty()) {
+                        showAlertText(getString(R.string.backup_import_empty))
+                    } else {
+                        confirmRestore(archive)
+                    }
+                }
+            } catch (_: WrongBackupPasswordException) {
+                password.fill('\u0000')
+                main.post {
+                    dismissProgressDialog()
+                    pendingImportBytes = null
+                    showAlertText(getString(R.string.backup_import_wrong_password))
+                }
+            } catch (e: Throwable) {
+                password.fill('\u0000')
+                main.post {
+                    dismissProgressDialog()
+                    pendingImportBytes = null
+                    showAlertText(getString(R.string.backup_import_failed, e.message ?: e.javaClass.simpleName))
+                }
+            }
+        }
+    }
+
+    private fun confirmRestore(archive: ArchiveData) {
+        val dlg = AlertDialog.Builder(this)
+            .setTitle(R.string.backup_import_confirm_title)
+            .setMessage(getString(R.string.backup_import_confirm_message, archive.memos.size, archive.photos.size))
+            .setPositiveButton(R.string.backup_restore) { _, _ -> runRestore(archive) }
+            .setNegativeButton(R.string.common_cancel, null)
+            .create()
+        dlg.show()
+        track(dlg)
+    }
+
+    private fun runRestore(archive: ArchiveData) {
+        showProgressDialog(getString(R.string.backup_restore_progress_title), getString(R.string.backup_restore_progress_message))
+        worker.execute {
+            try {
+                val safeMemos = archive.memos.filter { m -> VaultStore.isSafeId(m.id) && m.photos.all { VaultStore.isSafeId(it.id) } }
+                val safePhotos = archive.photos.filter { VaultStore.isSafeId(it.id) }
+                for (p in safePhotos) vault.savePhoto(p.id, p.bytes)
+                val existing = vault.loadMemos()
+                val merged = ArchiveMerger.merge(existing, safeMemos)
+                for (m in safeMemos) vault.saveMemo(m)
+                main.post {
+                    dismissProgressDialog()
+                    memos.clear()
+                    memos.addAll(merged)
+                    showToast(getString(R.string.backup_import_success, safeMemos.size))
+                    showList()
+                }
+            } catch (e: Throwable) {
+                main.post {
+                    dismissProgressDialog()
+                    showAlertText(getString(R.string.backup_import_failed, e.message ?: e.javaClass.simpleName))
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- GitHub self-update
+
+    private fun checkForUpdate() {
+        if (updateCheckInProgress) return
+        updateCheckInProgress = true
+        showProgressDialog(getString(R.string.update_checking_title), getString(R.string.update_checking_message))
+        AppUpdateManager.check { info, err ->
+            updateCheckInProgress = false
+            dismissProgressDialog()
+            if (info == null) {
+                showAlertText(getString(R.string.update_check_failed, err ?: "error"))
+                return@check
+            }
+            if (!AppUpdateManager.isNewer(this, info)) {
+                showAlertText(
+                    getString(R.string.update_up_to_date_title),
+                    getString(R.string.update_up_to_date_message, AppUpdateManager.currentVersionName(this))
+                )
+                return@check
+            }
+            showUpdateAvailable(info)
+        }
+    }
+
+    private fun showUpdateAvailable(info: UpdateInfo) {
+        val notes = info.notes(resolvedLanguage())
+        val msg = getString(
+            R.string.update_available_message,
+            AppUpdateManager.currentVersionName(this),
+            info.latestVersionName,
+            notes
+        )
+        val dlg = AlertDialog.Builder(this)
+            .setTitle(R.string.update_available_title)
+            .setMessage(msg)
+            .setPositiveButton(R.string.update_now) { _, _ -> requestDownloadWithPermission(info) }
+            .setNegativeButton(R.string.update_later, null)
+            .create()
+        dlg.show()
+        track(dlg)
+    }
+
+    private fun showPermissionDialog(info: UpdateInfo) {
+        val dlg = AlertDialog.Builder(this)
+            .setTitle(R.string.update_permission_title)
+            .setMessage(R.string.update_permission_message)
+            .setPositiveButton(R.string.update_permission_go) { _, _ ->
+                onReturnFromInstallSettings = {
+                    if (AppUpdateManager.canInstallPackages(this)) startUpdateDownload(info) else showPermissionDialog(info)
+                }
+                Session.skipAutoLock++
+                AppUpdateManager.openInstallPermissionSettings(this)
+            }
+            .setNegativeButton(R.string.common_cancel, null)
+            .create()
+        dlg.show()
+        track(dlg)
+    }
+
+    private fun requestDownloadWithPermission(info: UpdateInfo) {
+        if (!UpdateSecurity.isAllowedApkUrl(info.apkUrl)) {
+            showAlertText(getString(R.string.update_insecure_url))
+            return
+        }
+        if (!AppUpdateManager.canInstallPackages(this)) {
+            showPermissionDialog(info)
+        } else {
+            startUpdateDownload(info)
+        }
+    }
+
+    private fun startUpdateDownload(info: UpdateInfo) {
+        if (updateDownloadInProgress) return
+        updateDownloadInProgress = true
+        showProgressDialog(
+            getString(R.string.update_downloading_title, 0),
+            getString(R.string.update_downloading_message),
+            indeterminate = false
+        )
+        AppUpdateManager.download(
+            this,
+            info,
+            onProgress = { pct ->
+                progressTitleView?.text = getString(R.string.update_downloading_title, pct)
+                progressBarView?.progress = pct
+            },
+            onDone = { file, err ->
+                updateDownloadInProgress = false
+                dismissProgressDialog()
+                if (file == null) {
+                    showAlertText(getString(R.string.update_download_failed, err ?: "error"))
+                } else {
+                    pendingApkFile = file
+                    showInstallReady(info)
+                }
+            }
+        )
+    }
+
+    private fun showInstallReady(info: UpdateInfo) {
+        val file = pendingApkFile ?: return
+        val dlg = AlertDialog.Builder(this)
+            .setTitle(R.string.update_ready_title)
+            .setMessage(getString(R.string.update_ready_message, info.latestVersionName))
+            .setPositiveButton(R.string.update_install) { _, _ -> installWithPermission(info, file) }
+            .setNegativeButton(R.string.update_later, null)
+            .create()
+        dlg.show()
+        track(dlg)
+    }
+
+    private fun installWithPermission(info: UpdateInfo, file: File) {
+        if (!AppUpdateManager.canInstallPackages(this)) {
+            val dlg = AlertDialog.Builder(this)
+                .setTitle(R.string.update_permission_title)
+                .setMessage(R.string.update_permission_message)
+                .setPositiveButton(R.string.update_permission_go) { _, _ ->
+                    onReturnFromInstallSettings = {
+                        if (AppUpdateManager.canInstallPackages(this)) showInstallReady(info) else installWithPermission(info, file)
+                    }
+                    Session.skipAutoLock++
+                    AppUpdateManager.openInstallPermissionSettings(this)
+                }
+                .setNegativeButton(R.string.common_cancel, null)
+                .create()
+            dlg.show()
+            track(dlg)
+            return
+        }
+        Session.skipAutoLock++
+        val ok = AppUpdateManager.install(this, file)
+        if (!ok) {
+            if (Session.skipAutoLock > 0) Session.skipAutoLock--
+            showAlertText(getString(R.string.update_install_failed))
+        }
+    }
+
+    // ---------------------------------------------------------------- activity results
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        when (requestCode) {
+            REQ_PICK_PHOTOS -> {
+                if (resultCode == RESULT_OK && data != null) handlePickedPhotos(data)
+            }
+            REQ_EXPORT_BACKUP -> {
+                val uri = data?.data
+                if (resultCode == RESULT_OK && uri != null) {
+                    runExport(uri)
+                } else {
+                    pendingBackupPassword = null
+                }
+            }
+            REQ_IMPORT_BACKUP -> {
+                val uri = data?.data
+                if (resultCode == RESULT_OK && uri != null) readImportFile(uri)
+            }
+        }
+    }
+}

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 인앱 업데이트로 내려받는 APK 전용 캐시 폴더만 노출 -->
+    <cache-path name="apk" path="apk/" />
+    <!-- BeeFiles/Google Drive 등으로 공유하는 암호화 백업 임시 파일 폴더만 노출 -->
+    <cache-path name="backup" path="backup/" />
+</paths>
