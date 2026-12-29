@@ -537,11 +537,210 @@ class TagGroupTest {
     fun tagGroupCodec_roundTrip() {
         val groups = listOf(
             TagGroup("group-ac", "중요 · 日本語", listOf("A목록", "C목록", "travel")),
-            TagGroup("group-empty", "빈 그룹", emptyList())
+            TagGroup("group-empty", "빈 그룹", emptyList()),
+            TagGroup("group-memo", "아버지", emptyList(), listOf("m-1", "m-2"))
         )
         val bytes = ArchiveCodec.encodeTagGroups(groups)
-        assertEquals("TAGGRP1", String(bytes, 0, 7, StandardCharsets.US_ASCII))
+        // v1.5.6: TAGGRP2 (memoIds 포함)
+        assertEquals("TAGGRP2", String(bytes, 0, 7, StandardCharsets.US_ASCII))
         assertEquals(groups, ArchiveCodec.decodeTagGroups(bytes))
+    }
+
+    // ---------- v1.5.6: 메모 ID 기반 그룹 · 하위 호환 ----------
+
+    @Test
+    fun normalizeMemoIds_trimsDropsBlanksDedupesAndCaps() {
+        assertEquals(listOf("a", "b", "c"), TagGroups.normalizeMemoIds(listOf(" a ", "", "b", "a", "  ", "c")))
+        val many = (1..(TagGroups.MAX_MEMO_IDS + 10)).map { "id$it" }
+        assertEquals(TagGroups.MAX_MEMO_IDS, TagGroups.normalizeMemoIds(many).size)
+        assertEquals(emptyList<String>(), TagGroups.normalizeMemoIds(listOf(" ", "")))
+    }
+
+    @Test
+    fun matches_memoIdGroup_ignoresTagsEntirely() {
+        val g = TagGroup("g", "아버지", listOf("A목록"), memoIds = listOf("m-b"))
+        // 태그는 맞지만 memoIds 에 없으면 안 들어간다
+        assertFalse(TagGroups.matches(memoA, g))
+        assertFalse(TagGroups.matches(memoC, g))
+        // memoIds 에 있으면 태그가 없어도 들어간다
+        assertTrue(TagGroups.matches(memoD, g.copy(memoIds = listOf("m-d"))))
+        // 그룹 태그가 비어 있어도(새 묶기) memoIds 로만 판단
+        val clean = TagGroup("g2", "아버지", emptyList(), memoIds = listOf("m-a"))
+        assertTrue(TagGroups.matches(memoA, clean))
+        assertFalse(TagGroups.matches(memoB, clean))
+    }
+
+    @Test
+    fun legacyTagGroupWithEmptyMemoIds_stillMatchesByTagsOnUpgrade() {
+        // v1.5.6 이전(TAGGRP1 · SMEMOAR1~6) 그룹은 memoIds 가 비어 있으므로 예전처럼 태그로 일치한다
+        val legacy = TagGroup("group-ac", "중요", listOf("A목록", "C목록"))
+        assertTrue(legacy.memoIds.isEmpty())
+        assertTrue(TagGroups.matches(memoA, legacy))
+        assertTrue(TagGroups.matches(memoC, legacy))
+        assertFalse(TagGroups.matches(memoB, legacy))
+        val memos = listOf(memoA, memoB, memoC, memoD)
+        assertEquals(listOf("m-a", "m-c"), TagGroups.filter(memos, null, legacy, "", false, listOf(legacy)).map { it.id })
+        // '전체'는 그룹에 든 memoA·memoC 를 계속 숨긴다
+        assertEquals(listOf("m-b", "m-d"), TagGroups.filter(memos, null, null, "", false, listOf(legacy)).map { it.id })
+    }
+
+    @Test
+    fun legacyTagGroupCodec_TAGGRP1_decodesWithEmptyMemoIds() {
+        // v1.3.0~v1.5.5 형식(TAGGRP1: memoIds 없음)을 손으로 만들어 읽어 본다
+        val baos = ByteArrayOutputStream()
+        DataOutputStream(baos).use { out ->
+            out.write("TAGGRP1".toByteArray(StandardCharsets.US_ASCII))
+            out.writeInt(1)
+            writeStr(out, "group-legacy")
+            writeStr(out, "중요")
+            out.writeInt(2)
+            writeStr(out, "A목록")
+            writeStr(out, "C목록")
+        }
+        val decoded = ArchiveCodec.decodeTagGroups(baos.toByteArray())
+        assertEquals(listOf(TagGroup("group-legacy", "중요", listOf("A목록", "C목록"), emptyList())), decoded)
+        assertTrue(decoded[0].memoIds.isEmpty())
+        assertTrue(TagGroups.matches(memoA, decoded[0]))
+    }
+
+    @Test
+    fun withMaterializedMemoIds_freezesLegacyTagGroupAndClearsTags() {
+        val legacy = TagGroup("g", "아버지", listOf("A목록", "C목록"))
+        val memos = listOf(memoA, memoB, memoC, memoD)
+        val materialized = TagGroups.withMaterializedMemoIds(legacy, memos)
+        assertEquals(listOf("m-a", "m-c"), materialized.memoIds)
+        assertEquals(emptyList<String>(), materialized.tags)
+        // 이후 태그가 같은 새 메모가 생겨도 끌려오지 않는다
+        assertFalse(TagGroups.matches(memo("late", listOf("A목록")), materialized))
+        // 이미 memoIds 기반이면 그대로
+        assertEquals(materialized, TagGroups.withMaterializedMemoIds(materialized, memos))
+    }
+
+    @Test
+    fun removeMemosFromGroup_materializesRemovesOnlySelectedAndPreventsTagLeakBack() {
+        // 사용자의 아버지 그룹(옛 태그 기반에 ID & PW 공통 태그가 섞인 상태)을 고치는 상황
+        val father = TagGroup("g-father", "아버지", listOf("ID & PW", "주소"))
+        val f1 = memo("f-1", listOf("ID & PW", "주소"))
+        val f2 = memo("f-2", listOf("주소"))
+        val idpw1 = memo("idpw-1", listOf("ID & PW"))
+        val idpw2 = memo("idpw-2", listOf("ID & PW"))
+        val all = listOf(f1, f2, idpw1, idpw2)
+        // 빼기 전에는 ID & PW 공통 태그 때문에 idpw 들이 섞여 보인다
+        assertEquals(listOf("f-1", "f-2", "idpw-1", "idpw-2"), TagGroups.filter(all, null, father, "", false, listOf(father)).map { it.id })
+
+        val fixed = TagGroups.removeMemosFromGroup(father, all, listOf("idpw-1", "idpw-2"))
+        // 지금 들어 있던 모든 ID 를 memoIds 로 고정한 뒤 고른 ID 만 뺐고, 태그는 비웠다
+        assertEquals(listOf("f-1", "f-2"), fixed.memoIds)
+        assertEquals(emptyList<String>(), fixed.tags)
+        assertEquals(listOf("f-1", "f-2"), TagGroups.filter(all, null, fixed, "", false, listOf(fixed)).map { it.id })
+        // 뺀 메모는 태그가 그대로라도 아버지 그룹에 다시 들어오지 않는다 (태그가 비워졌으므로)
+        assertFalse(TagGroups.matches(idpw1, fixed))
+        assertFalse(TagGroups.matches(idpw2, fixed))
+        // 뺀 메모들은 다른 그룹(ID & PW — 옛 태그 기반)에는 그대로 남아 있다
+        // (옛 태그 기반 그룹이라 'ID & PW' 공통 태그를 가진 f-1 도 같이 걸린다 — 이 그룹은 아직 태그 기반 그대로다)
+        val idpwGroup = TagGroup("g-idpw", "ID & PW", listOf("ID & PW"))
+        val inIdpw = TagGroups.filter(all, null, idpwGroup, "", false, listOf(fixed, idpwGroup)).map { it.id }
+        assertTrue(inIdpw.containsAll(listOf("idpw-1", "idpw-2")))
+        assertEquals(listOf("f-1", "idpw-1", "idpw-2"), inIdpw)
+        // 원본 그룹과 메모 레코드는 바뀌지 않는다
+        assertEquals(listOf("ID & PW", "주소"), father.tags)
+        assertEquals(listOf("ID & PW"), idpw1.tags)
+    }
+
+    @Test
+    fun removeMemosFromGroup_onMemoIdGroup_removesOnlySelectedAndLetsThemReturnToRoot() {
+        val g = TagGroup("g", "아버지", emptyList(), memoIds = listOf("f-1", "f-2", "x-1"))
+        val f1 = memo("f-1", listOf("ID & PW"))
+        val f2 = memo("f-2", listOf("ID & PW"))
+        val x1 = memo("x-1", listOf("ID & PW"))
+        val all = listOf(f1, f2, x1)
+        val fixed = TagGroups.removeMemosFromGroup(g, all, listOf("x-1"))
+        assertEquals(listOf("f-1", "f-2"), fixed.memoIds)
+        assertEquals(listOf("f-1", "f-2"), TagGroups.filter(all, null, fixed, "", false, listOf(fixed)).map { it.id })
+        // 어느 그룹에도 안 들어가게 된 x-1 은 '전체'로 돌아온다
+        assertEquals(listOf("x-1"), TagGroups.filter(all, null, null, "", false, listOf(fixed)).map { it.id })
+    }
+
+    @Test
+    fun pruneMemoIds_removesDeletedMemoIdsFromMemoGroupsOnly() {
+        val memoGroup = TagGroup("g-memo", "아버지", emptyList(), memoIds = listOf("a", "b", "c"))
+        val legacy = TagGroup("g-tag", "ID & PW", listOf("A목록"))
+        val out = TagGroups.pruneMemoIds(listOf(memoGroup, legacy), listOf("b"))
+        assertEquals(listOf("a", "c"), out[0].memoIds)
+        assertEquals(legacy, out[1])
+        // 지울 ID 가 없으면 그대로
+        assertEquals(listOf(memoGroup, legacy), TagGroups.pruneMemoIds(listOf(memoGroup, legacy), listOf("zzz")))
+    }
+
+    @Test
+    fun merge_unionsMemoIdsForSameId_andKeepsDistinctMemoGroupsSeparate() {
+        val existing = listOf(
+            TagGroup("g-1", "아버지", emptyList(), listOf("a", "b")),
+            TagGroup("g-2", "ID & PW", emptyList(), listOf("x"))
+        )
+        val incoming = listOf(
+            // 같은 ID · 다른 메모 ID → 합집합으로 어느 쪽 메모도 잃지 않는다
+            TagGroup("g-1", "아버지", emptyList(), listOf("b", "c", " c ")),
+            // 다른 ID · 이름은 같지만 memoIds 가 다르면 다른 그룹이다 (중복으로 지우지 않음)
+            TagGroup("g-3", "ID & PW", emptyList(), listOf("y"))
+        )
+        val merged = TagGroups.merge(existing, incoming)
+        assertEquals(listOf("g-1", "g-2", "g-3"), merged.map { it.id })
+        assertEquals(listOf("a", "b", "c"), merged[0].memoIds)
+        assertEquals(listOf("x"), merged[1].memoIds)
+        assertEquals(listOf("y"), merged[2].memoIds)
+    }
+
+    @Test
+    fun merge_dedupesIdenticalMemoIdGroups() {
+        val g = TagGroup("g-1", "아버지", emptyList(), listOf("a", "b"))
+        // 같은 ID · 완전히 같은 내용 → 그대로
+        assertEquals(listOf(g), TagGroups.merge(listOf(g), listOf(TagGroup("g-1", " 아버지 ", emptyList(), listOf("a", "b")))))
+        // 다른 ID · 이름 + 태그 + memoIds 가 모두 같으면 중복으로 보고 기존 것만 유지
+        val merged = TagGroups.merge(listOf(g), listOf(TagGroup("g-copy", "아버지", emptyList(), listOf("b", "a"))))
+        assertEquals(listOf("g-1"), merged.map { it.id })
+    }
+
+    @Test
+    fun archiveCodec_roundTrip_preservesMemoIdsInSMEMOAR6() {
+        val groups = listOf(
+            TagGroup("g-father", "아버지", emptyList(), listOf("f-1", "f-2")),
+            TagGroup("g-tag", "중요", listOf("A목록", "C목록"))
+        )
+        val archive = ArchiveData(memos = sampleMemos(), photos = emptyList(), tagGroups = groups)
+        val bytes = ArchiveCodec.encodeArchive(archive)
+        // v1.5.6 도 매직은 SMEMOAR6 그대로 (memoIds 는 꼬리 확장에 들어간다)
+        assertEquals("SMEMOAR6", String(bytes, 0, 8, StandardCharsets.US_ASCII))
+        val decoded = ArchiveCodec.decodeArchive(bytes)
+        assertEquals(groups, decoded.tagGroups)
+        assertEquals(listOf("f-1", "f-2"), decoded.tagGroups[0].memoIds)
+        assertTrue(decoded.tagGroups[1].memoIds.isEmpty())
+        // BackupCrypto 왕복에서도 보존된다
+        val blob = BackupCrypto.encrypt(bytes, "pw-12345678".toCharArray(), 12_000)
+        val round = ArchiveCodec.decodeArchive(BackupCrypto.decrypt(blob, "pw-12345678".toCharArray()))
+        assertEquals(groups, round.tagGroups)
+    }
+
+    @Test
+    fun archiveCodec_legacySMEMOAR6WithoutMemoIdsExtension_decodesWithEmptyMemoIds() {
+        // v1.5.5 백업: SMEMOAR6 + 그룹(tags 만) + memoOrder, memoIds 확장 없음 → memoIds 빈 목록 → 태그로 계속 일치
+        val baos = ByteArrayOutputStream()
+        DataOutputStream(baos).use { out ->
+            out.write("SMEMOAR6".toByteArray(StandardCharsets.US_ASCII))
+            out.writeInt(0) // memos
+            out.writeInt(0) // photos
+            out.writeInt(1) // groups
+            writeStr(out, "g-legacy")
+            writeStr(out, "중요")
+            out.writeInt(2)
+            writeStr(out, "A목록")
+            writeStr(out, "C목록")
+            out.writeInt(0) // memoOrder
+        }
+        val decoded = ArchiveCodec.decodeArchive(baos.toByteArray())
+        assertEquals(listOf(TagGroup("g-legacy", "중요", listOf("A목록", "C목록"), emptyList())), decoded.tagGroups)
+        assertTrue(decoded.tagGroups[0].memoIds.isEmpty())
+        assertTrue(TagGroups.matches(memoA, decoded.tagGroups[0]))
     }
 
     @Test

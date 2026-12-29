@@ -96,6 +96,18 @@ class AppPrefs(context: Context) {
             sp.edit().putBoolean(KEY_AUTO_TRANSLATE, value).apply()
         }
 
+    /**
+     * v1.5.6: 목록 순서 잠금(드래그 이동 잠금). 기본값 true — 업데이트 직후 스크롤하다 메모 순서가
+     * 실수로 바뀌지 않게 보호한다. 끄면 ⠿ 손잡이 드래그 · 길게 눌러 끌기로 순서를 옮길 수 있다.
+     * 길게 눌러 여러 개 선택하는 기능은 잠금과 상관없이 항상 그대로 동작한다.
+     * 이 설정은 순서 데이터(vault/memo_order.enc)를 전혀 건드리지 않는다.
+     */
+    var dragReorderLocked: Boolean
+        get() = sp.getBoolean(KEY_DRAG_REORDER_LOCKED, true)
+        set(value) {
+            sp.edit().putBoolean(KEY_DRAG_REORDER_LOCKED, value).apply()
+        }
+
     companion object {
         const val PREF_FILE = "safememo_prefs"
         const val KEY_PIN = "pin_hash"
@@ -109,5 +121,6 @@ class AppPrefs(context: Context) {
         const val KEY_ALLOW_SCREENSHOTS = "allow_screenshots"
         const val KEY_REMOTE_ICONS = "remote_icons_json"
         const val KEY_AUTO_TRANSLATE = "auto_translate_on_language_switch"
+        const val KEY_DRAG_REORDER_LOCKED = "drag_reorder_locked"
     }
 }

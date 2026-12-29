@@ -14,11 +14,13 @@ import java.util.Locale
  * - 2개 이상 선택했을 때만 묶을 수 있다 ([canBundle]).
  * - 카테고리 칩을 길게 눌러 2개 이상 고르면: 스마트 이름([smartName], 2개는 `A목록 · C목록`, 3개 이상은 `A목록 · B목록 +1`)으로
  *   그룹을 만든다. 이미 같은 이름의 그룹이 있으면 `A목록 · C목록 (2)` 처럼 번호를 붙인다 ([uniqueName]).
- * - 메모 카드를 길게 눌러 2개 이상 고르면:
- *   ① 고른 메모가 모두 태그를 가지고 있고 보이는 태그가 2개 이상이면 → 그 태그들로 그룹을 만든다 (메모는 그대로).
- *   ② 그렇지 않으면(태그가 없거나 1개뿐이거나, 잠긴 메모라 태그를 볼 수 없으면) → 새 기본 태그
- *      (`묶음 1` / `Group 1` / `グループ1` — [nextIndexedName])를 만들어 고른 메모 모두에 조용히 붙이고
- *      그 태그로 그룹을 만든다. 제목 입력 대화상자가 필요 없다.
+ * - 메모 카드를 길게 눌러 2개 이상 고르면 (v1.5.6):
+ *   ① 그룹은 고른 메모의 ID 목록([TagGroup.memoIds])만으로 만든다 — 태그를 복사하거나 메모에 새 태그를 붙이지 않는다.
+ *      그래서 다른 그룹과 태그가 겹쳐도 메모가 섞이지 않는다.
+ *   ② 이름은 예전처럼 고른 메모가 모두 태그를 가지고 있고 보이는 태그가 2개 이상이면 그 태그로 스마트 이름을,
+ *      아니면 기본 이름(`묶음 1` / `Group 1` / `グループ1` — [nextIndexedName])을 쓴다 (이름 정할 때만 참고).
+ *   ③ 제목 입력 대화상자가 필요 없다.
+ * - 카테고리 칩을 골라 만드는 그룹([planForTags])은 예전처럼 태그 기반(tags = 고른 칩, memoIds 비움)이다.
  * - 개인정보 보호: 잠긴 메모(비밀 메모·개별 비밀번호)의 태그는 10분 빠른 확인 중이 아니면
  *   수집도, 이름 충돌 검사도 하지 않는다 → 자동 그룹 이름에 숨은 태그 이름이 절대 드러나지 않는다.
  * - 이름 길이는 항상 40자 이하 ([TagGroups.MAX_NAME_LENGTH]).
@@ -26,18 +28,25 @@ import java.util.Locale
 /** v1.4.1: '+ 그룹' · '+ 새 그룹' 을 눌렀을 때 바로 들어갈 빠른 선택 모드 */
 enum class QuickPickMode { TAGS, MEMOS, NONE }
 
-/** v1.4.4: 고른 메모들을 기존 그룹에 넣은 결과 — 메모마다 붙인 그룹 대표 태그와 바뀐 메모 목록 */
+/**
+ * v1.4.4: 고른 메모들을 기존 그룹에 넣은 결과.
+ * v1.5.6: 메모의 태그는 더 이상 바꾸지 않고, 새 그룹의 [TagGroup.memoIds] 에 고른 메모 ID 를 넣는다.
+ */
 data class GroupAddPlan(
-    val tag: String,
-    val updatedMemos: List<MemoRecord>
+    /** 메모 ID 가 반영된 새 그룹 (옛 태그 기반 그룹이면 먼저 맞는 메모를 memoIds 로 고정한 뒤 더한다) */
+    val group: TagGroup,
+    /** 고른 메모 목록 (v1.5.6: 태그를 붙이지 않으므로 원본 그대로) */
+    val updatedMemos: List<MemoRecord>,
+    /** 이번에 새로 그룹에 들어간 메모 수 */
+    val addedCount: Int
 )
 
 data class QuickGroupPlan(
-    /** 새로 만들 그룹 (ID·이름·태그가 모두 채워져 있다) */
+    /** 새로 만들 그룹 (v1.5.6: 메모 카드 묶기는 memoIds 기반 · tags 는 비어 있다) */
     val group: TagGroup,
-    /** 태그를 새로 붙인 뒤의 선택 메모 목록 (태그를 붙이지 않았으면 원본 그대로의 선택 메모) */
+    /** 선택 메모 목록 (v1.5.6: 태그를 붙이지 않으므로 원본 그대로) */
     val updatedMemos: List<MemoRecord>,
-    /** 고른 메모 모두에 붙인 기본 태그 (예: `묶음 1`). 태그를 붙이지 않았으면 null */
+    /** v1.4.x 호환 필드: v1.5.6 부터는 메모에 태그를 붙이지 않으므로 항상 null */
     val appliedTag: String?
 )
 
@@ -144,8 +153,9 @@ object QuickGroups {
 
     /**
      * 메모 카드를 2개 이상 골랐을 때 만들 그룹 계획 (입력 없음).
-     * - 모두 태그가 있고 보이는 태그가 2개 이상이면 그 태그들로 그룹을 만든다 (메모는 바꾸지 않음).
-     * - 아니면 기본 태그(예: `묶음 1`)를 만들어 선택한 모든 메모에 붙이고 그 태그로 그룹을 만든다.
+     * v1.5.6: 그룹은 **고른 메모 ID 목록(memoIds)만으로** 격리한다 — 태그를 복사하지 않고, 메모에 새 태그도 붙이지 않는다.
+     * 그래서 같은 태그를 가진 다른 그룹의 메모가 뒤섞이지 않는다.
+     * 이름은 예전처럼 보이는 태그가 2개 이상(모두 태그가 있을 때)이면 스마트 이름, 아니면 기본 이름(예: `묶음 1`).
      * 2개 미만이면 null.
      */
     fun planForMemos(
@@ -162,26 +172,16 @@ object QuickGroups {
         val visible = visibleSelectionTags(chosen, quickUnlocked)
         val everyMemoTagged = chosen.all { (quickUnlocked || !it.isLocked) && it.tags.isNotEmpty() }
 
-        if (visible.size >= 2 && everyMemoTagged) {
-            val name = uniqueName(smartName(visible), existingNames)
-            return QuickGroupPlan(
-                group = TagGroups.create(name, visible, newId),
-                updatedMemos = chosen,
-                appliedTag = null
-            )
+        val name = if (visible.size >= 2 && everyMemoTagged) {
+            uniqueName(smartName(visible), existingNames)
+        } else {
+            // 이름 충돌 검사에는 그룹 이름과 '지금 보이는' 태그만 쓴다 (숨은 태그 이름이 새 이름에 영향을 주지 않음)
+            val taken = existingNames + TagGroups.visibleTags(allMemos, quickUnlocked)
+            uniqueName(nextIndexedName(defaultNameFormat, taken), existingNames)
         }
-
-        // 태그가 없거나 1개뿐이거나 잠겨서 태그를 볼 수 없을 때: 새 기본 태그를 선택한 메모 모두에 붙인다.
-        // 이름 충돌 검사에는 그룹 이름과 '지금 보이는' 태그만 쓴다 (숨은 태그 이름이 새 이름에 영향을 주지 않음).
-        val taken = existingNames + TagGroups.visibleTags(allMemos, quickUnlocked)
-        val tag = nextIndexedName(defaultNameFormat, taken)
-        val name = uniqueName(tag, existingNames)
-        val updated = chosen.map { addTag(it, tag) }
-        return QuickGroupPlan(
-            group = TagGroups.create(name, listOf(tag), newId),
-            updatedMemos = updated,
-            appliedTag = tag
-        )
+        // v1.5.6: 태그는 복사하지 않고(memoIds 가 비지 않으면 태그는 아예 보지도 않는다) 메모에 새 태그도 붙이지 않는다
+        val group = TagGroups.create(name, emptyList(), newId, memoIds = chosen.map { it.id })
+        return QuickGroupPlan(group = group, updatedMemos = chosen, appliedTag = null)
     }
 
     /** 메모에 태그를 하나 붙인다 — 이미 같은 태그(대소문자 무시)가 있으면 그대로, 태그 상한(60)이면 그대로 */
@@ -239,14 +239,38 @@ object QuickGroups {
     }
 
     /**
-     * v1.4.4: 고른 메모들을 기존 그룹에 넣는다 — 그룹 대표 태그([TagGroups.primaryTag])를
-     * 기존 태그를 지우지 않고 덧붙인다(이미 있으면 그대로). 잠금 상태·isSecret·나머지 필드는 그대로.
+     * v1.5.6: 고른 메모들을 기존 그룹에 넣는다 — 메모의 태그는 전혀 바꾸지 않고 그룹의 [TagGroup.memoIds] 에 ID 를 더한다.
+     * - [allMemos] 는 옛 태그 기반 그룹(v1.5.6 이전)을 memoIds 기반으로 바꿀 때 "지금 그룹에 있던 메모" 를 찾기 위해 쓴다.
+     *   (비워 두면 고른 메모 안에서만 찾는다)
+     * - 옛 태그 기반 그룹이면 먼저 지금 맞는 메모 ID 를 memoIds 로 고정(태그 비움)한 뒤 고른 ID 를 더한다 →
+     *   넣기 전에 보이던 메모가 갑자기 사라지지 않고, 태그가 같은 무관한 메모가 새로 끌려오지도 않는다.
      */
-    fun addMemosToGroup(selected: List<MemoRecord>, group: TagGroup): GroupAddPlan {
-        val tag = TagGroups.primaryTag(group)
+    fun addMemosToGroup(
+        selected: List<MemoRecord>,
+        group: TagGroup,
+        allMemos: List<MemoRecord> = emptyList()
+    ): GroupAddPlan {
         val chosen = selected.distinctBy { it.id }
-        return GroupAddPlan(tag = tag, updatedMemos = chosen.map { addTag(it, tag) })
+        val pool = if (allMemos.isNotEmpty()) allMemos else chosen
+        val base = TagGroups.withMaterializedMemoIds(group, pool)
+        val before = base.memoIds.toHashSet()
+        val updatedGroup = base.copy(
+            tags = emptyList(),
+            memoIds = TagGroups.normalizeMemoIds(base.memoIds + chosen.map { it.id })
+        )
+        return GroupAddPlan(
+            group = updatedGroup,
+            updatedMemos = chosen,
+            addedCount = chosen.count { it.id !in before }
+        )
     }
+
+    /**
+     * v1.5.6: 그룹에서 고른 메모들을 뺀다 — 지금 그룹에 들어 있는 메모 ID 를 memoIds 로 고정한 뒤 고른 ID 만 빼고,
+     * 그룹의 태그도 비운다(뺀 메모가 태그가 겹친다는 이유로 다시 들어오지 않게). [TagGroups.removeMemosFromGroup] 위임.
+     */
+    fun removeMemosFromGroup(group: TagGroup, allMemos: List<MemoRecord>, removeIds: Collection<String>): TagGroup =
+        TagGroups.removeMemosFromGroup(group, allMemos, removeIds)
 
     /** v1.4.4: 고른 카테고리(태그)들을 기존 그룹에 합친 새 그룹 목록 (다른 그룹은 그대로) */
     fun addTagsToGroup(groups: List<TagGroup>, groupId: String, tags: List<String>): List<TagGroup> =

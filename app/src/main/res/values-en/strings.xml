@@ -321,6 +321,19 @@
     <string name="group_tags_added_msg">Added %2$d categories to ‘%1$s’</string>
     <string name="group_tags_already_in">Those categories are already in this group.</string>
     <string name="quick_select_hint_one">From 1 item, use ➕ Add to group for an existing group. Bundling a new group needs 2+.</string>
+    <!-- v1.5.6: remove from group · memo-ID folder note -->
+    <string name="group_remove_from_btn">➖ Remove from group</string>
+    <string name="group_remove_done_msg">Removed %2$d from ‘%1$s’</string>
+    <string name="group_remove_none">No memos to remove from this group</string>
+    <string name="tag_group_memo_folder_note">This folder holds only the memos you chose. Shared tags no longer pull in other memos.</string>
+    <!-- v1.5.6: order lock (drag reorder lock) -->
+    <string name="list_drag_lock_locked">🔒 Order locked</string>
+    <string name="list_drag_lock_unlocked">↕ Reorder</string>
+    <string name="list_drag_lock_toggle_desc">Toggle order lock</string>
+    <string name="settings_drag_lock">Lock memo order (disable drag reorder)</string>
+    <string name="settings_drag_lock_desc">When on, the ⠿ handle and long-press drag are locked. Long-press multi-select still works.</string>
+    <string name="settings_drag_lock_on_toast">Order locked — scrolling no longer moves memos</string>
+    <string name="settings_drag_lock_off_toast">Reorder on — drag with the ⠿ handle to move memos</string>
     <!-- v1.4.5: scroll back to the title at the top after adding or pasting content -->
     <string name="editor_scroll_top_btn">↑ Top</string>
     <string name="editor_scroll_top_desc">Go to the title at the top</string>

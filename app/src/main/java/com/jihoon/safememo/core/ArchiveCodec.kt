@@ -34,7 +34,13 @@ class ArchiveFormatException(message: String) : Exception(message)
  *   사용자가 끌어서 정한 메모 순서(memoOrder: ID 목록)를 덧붙인다.
  *   v1.0.0~v1.5.4 백업(SMEMOAR1~5)은 그대로 읽고 메모 순서는 빈 목록(기본 정렬)으로 채운다.
  *   메모 파일 형식은 v1.4.7("SMEMO4") 그대로다.
- * - 카테고리 그룹 저장 파일(vault/tag_groups.enc 평문)은 "TAGGRP1" 매직을 쓴다.
+ * - v1.5.6: 메모 ID 기반 그룹(TagGroup.memoIds)을 백업·복원에서도 보존한다.
+ *   매직은 "SMEMOAR6" 그대로 두고, 메모 순서 뒤에 **선택적 확장** "MEMOIDS1" + 그룹별 { id, memoIds[] } 를 덧붙인다
+ *   (memoIds 가 있는 그룹이 하나도 없으면 아예 쓰지 않아 v1.5.5 와 바이트가 같다).
+ *   v1.5.5 디코더는 메모 순서 뒤의 꼬리 바이트를 읽지 않고 끝내므로 새 백업을 그대로 열 수 있고(그 땐 memoIds 빈 목록),
+ *   v1.5.6 디코더는 "MEMOIDS1" 확장이 없거나 옛 백업(SMEMOAR1~6)이면 memoIds 를 빈 목록으로 채운다.
+ * - 카테고리 그룹 저장 파일(vault/tag_groups.enc 평문)은 v1.5.6 부터 "TAGGRP2" 매직을 쓰고,
+ *   그룹마다 { id, name, tags[], memoIds[] } 를 저장한다. 옛 "TAGGRP1" 파일은 memoIds 빈 목록으로 그대로 읽는다.
  *
  * 문자열은 [4바이트 길이][UTF-8 바이트] 로 저장해 길이 제한(65535)을 피한다.
  */
@@ -50,6 +56,9 @@ object ArchiveCodec {
     private const val ARCHIVE_MAGIC_V5 = "SMEMOAR5"
     private const val ARCHIVE_MAGIC_V6 = "SMEMOAR6"
     private const val TAG_GROUPS_MAGIC_V1 = "TAGGRP1"
+    private const val TAG_GROUPS_MAGIC_V2 = "TAGGRP2"
+    /** v1.5.6: SMEMOAR6 끝에 선택적으로 붙는 메모 ID 확장의 8바이트 표식 */
+    private const val EXT_MEMO_IDS_MAGIC = "MEMOIDS1"
     private const val MAX_STRING_BYTES = 16 * 1024 * 1024
     private const val MAX_PHOTO_BYTES = 128 * 1024 * 1024
     private const val MAX_ITEMS = 200_000
@@ -207,7 +216,7 @@ object ArchiveCodec {
 
     // ---------- 카테고리 그룹 (v1.3.0) ----------
 
-    private fun writeGroup(out: DataOutputStream, g: TagGroup) {
+    private fun writeGroup(out: DataOutputStream, g: TagGroup, withMemoIds: Boolean = false) {
         if (!TagGroups.isValidId(g.id)) throw ArchiveFormatException("그룹 ID가 올바르지 않습니다")
         if (g.name.isBlank()) throw ArchiveFormatException("그룹 이름이 비어 있습니다")
         if (g.tags.size > MAX_ITEMS) throw ArchiveFormatException("카테고리 개수가 올바르지 않습니다")
@@ -218,9 +227,18 @@ object ArchiveCodec {
             if (t.isBlank()) throw ArchiveFormatException("카테고리 이름이 비어 있습니다")
             writeString(out, t)
         }
+        if (withMemoIds) {
+            val ids = TagGroups.normalizeMemoIds(g.memoIds)
+            if (ids.size > MAX_ITEMS) throw ArchiveFormatException("메모 개수가 올바르지 않습니다")
+            out.writeInt(ids.size)
+            for (id in ids) {
+                if (id.isBlank()) throw ArchiveFormatException("메모 ID가 올바르지 않습니다")
+                writeString(out, id)
+            }
+        }
     }
 
-    private fun readGroups(r: Reader): List<TagGroup> {
+    private fun readGroups(r: Reader, withMemoIds: Boolean = false): List<TagGroup> {
         val count = r.readIntChecked(MAX_ITEMS)
         val groups = ArrayList<TagGroup>(minOf(count, 32))
         repeat(count) {
@@ -235,19 +253,29 @@ object ArchiveCodec {
                 if (t.isBlank()) throw ArchiveFormatException("카테고리 이름이 비어 있습니다")
                 tags.add(t)
             }
-            groups.add(TagGroup(id = id, name = name, tags = tags))
+            val memoIds: List<String> = if (withMemoIds) {
+                val idCount = r.readIntChecked(MAX_ITEMS)
+                val ids = ArrayList<String>(minOf(idCount, 64))
+                repeat(idCount) {
+                    val mid = r.readString().trim()
+                    if (mid.isEmpty()) throw ArchiveFormatException("메모 ID가 올바르지 않습니다")
+                    ids.add(mid)
+                }
+                TagGroups.normalizeMemoIds(ids)
+            } else emptyList()
+            groups.add(TagGroup(id = id, name = name, tags = tags, memoIds = memoIds))
         }
         return groups
     }
 
-    /** 카테고리 그룹 저장 파일(vault/tag_groups.enc 평문) 직렬화 */
+    /** 카테고리 그룹 저장 파일(vault/tag_groups.enc 평문) 직렬화 (v1.5.6: TAGGRP2 · memoIds 포함) */
     fun encodeTagGroups(groups: List<TagGroup>): ByteArray {
         if (groups.size > MAX_ITEMS) throw ArchiveFormatException("그룹 개수가 올바르지 않습니다")
         val baos = ByteArrayOutputStream()
         DataOutputStream(baos).use { out ->
-            out.write(TAG_GROUPS_MAGIC_V1.toByteArray(StandardCharsets.US_ASCII))
+            out.write(TAG_GROUPS_MAGIC_V2.toByteArray(StandardCharsets.US_ASCII))
             out.writeInt(groups.size)
-            for (g in groups) writeGroup(out, g)
+            for (g in groups) writeGroup(out, g, withMemoIds = true)
             out.flush()
         }
         return baos.toByteArray()
@@ -256,8 +284,9 @@ object ArchiveCodec {
     fun decodeTagGroups(bytes: ByteArray): List<TagGroup> {
         if (bytes.size < TAG_GROUPS_MAGIC_V1.length) throw ArchiveFormatException("데이터가 잘렸거나 손상되었습니다")
         val r = Reader(bytes)
-        r.readMagic(TAG_GROUPS_MAGIC_V1)
-        return readGroups(r)
+        r.readMagic(TAG_GROUPS_MAGIC_V1, TAG_GROUPS_MAGIC_V2)
+        val magic = String(bytes, 0, TAG_GROUPS_MAGIC_V1.length, StandardCharsets.US_ASCII)
+        return readGroups(r, withMemoIds = magic == TAG_GROUPS_MAGIC_V2)
     }
 
     // ---------- 메모 1개 ----------
@@ -302,14 +331,31 @@ object ArchiveCodec {
                 out.writeInt(p.bytes.size)
                 out.write(p.bytes)
             }
-            // v1.3.0: 카테고리 그룹 목록
+            // v1.3.0: 카테고리 그룹 목록 (SMEMOAR6 본문에서는 예전 형식 그대로 — memoIds 는 아래 확장에 쓴다)
             if (data.tagGroups.size > MAX_ITEMS) throw ArchiveFormatException("그룹 개수가 올바르지 않습니다")
             out.writeInt(data.tagGroups.size)
-            for (g in data.tagGroups) writeGroup(out, g)
+            for (g in data.tagGroups) writeGroup(out, g, withMemoIds = false)
             // v1.5.5: 사용자 지정 메모 순서 (정리된 ID 만 저장)
             val order = MemoOrder.normalize(data.memoOrder)
             out.writeInt(order.size)
             for (id in order) writeString(out, id)
+            // v1.5.6: 메모 ID 기반 그룹의 memoIds 확장 (비어 있는 그룹만 있으면 쓰지 않는다 → v1.5.5 와 같은 바이트)
+            val memoIdGroups = data.tagGroups.filter { TagGroups.normalizeMemoIds(it.memoIds).isNotEmpty() }
+            if (memoIdGroups.isNotEmpty()) {
+                out.write(EXT_MEMO_IDS_MAGIC.toByteArray(StandardCharsets.US_ASCII))
+                out.writeInt(memoIdGroups.size)
+                for (g in memoIdGroups) {
+                    if (!TagGroups.isValidId(g.id)) throw ArchiveFormatException("그룹 ID가 올바르지 않습니다")
+                    writeString(out, g.id)
+                    val ids = TagGroups.normalizeMemoIds(g.memoIds)
+                    if (ids.size > MAX_ITEMS) throw ArchiveFormatException("메모 개수가 올바르지 않습니다")
+                    out.writeInt(ids.size)
+                    for (id in ids) {
+                        if (id.isBlank()) throw ArchiveFormatException("메모 ID가 올바르지 않습니다")
+                        writeString(out, id)
+                    }
+                }
+            }
             out.flush()
         }
         return baos.toByteArray()
@@ -355,7 +401,28 @@ object ArchiveCodec {
             }
             ids
         } else emptyList()
-        return ArchiveData(memos, photos, tagGroups, memoOrder)
+        // v1.5.6: SMEMOAR6 꼬리에 선택적으로 붙는 memoIds 확장. 없으면(옛 SMEMOAR6 · 옛 백업) 빈 목록 그대로.
+        val memoIdsByGroup = HashMap<String, List<String>>()
+        if (magic == ARCHIVE_MAGIC_V6 && r.inp.available() >= EXT_MEMO_IDS_MAGIC.length) {
+            r.readMagic(EXT_MEMO_IDS_MAGIC)
+            val groupCount = r.readIntChecked(MAX_ITEMS)
+            repeat(groupCount) {
+                val gid = r.readString()
+                val idCount = r.readIntChecked(MAX_ITEMS)
+                val ids = ArrayList<String>(minOf(idCount, 64))
+                repeat(idCount) {
+                    val mid = r.readString().trim()
+                    if (mid.isEmpty()) throw ArchiveFormatException("메모 ID가 올바르지 않습니다")
+                    ids.add(mid)
+                }
+                memoIdsByGroup[gid] = TagGroups.normalizeMemoIds(ids)
+            }
+        }
+        val groupsWithMemoIds = if (memoIdsByGroup.isEmpty()) tagGroups else tagGroups.map { g ->
+            val ids = memoIdsByGroup[g.id]
+            if (ids == null) g else g.copy(memoIds = ids)
+        }
+        return ArchiveData(memos, photos, groupsWithMemoIds, memoOrder)
     }
 }
 

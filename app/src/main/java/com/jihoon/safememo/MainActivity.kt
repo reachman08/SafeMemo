@@ -53,6 +53,7 @@ import com.jihoon.safememo.core.ArchiveData
 import com.jihoon.safememo.core.ArchivePhoto
 import com.jihoon.safememo.core.BackupCrypto
 import com.jihoon.safememo.core.BackupExportPolicy
+import com.jihoon.safememo.core.DragLockPolicy
 import com.jihoon.safememo.core.DragReorder
 import com.jihoon.safememo.core.MemoDedup
 import com.jihoon.safememo.core.MemoDelete
@@ -176,6 +177,8 @@ class MainActivity : FragmentActivity() {
     private var listTagScroll: HorizontalScrollView? = null
     private var listCountLabel: TextView? = null
     private var listQuickPill: TextView? = null
+    /** v1.5.6: 빠른 확인 옆의 순서 잠금/이동 토글 알약 (🔒 순서 잠금 ↔ ↕ 순서 이동) */
+    private var listDragLockPill: TextView? = null
     private var listScroll: ScrollView? = null
     private var quickTickRunnable: Runnable? = null
 
@@ -222,6 +225,10 @@ class MainActivity : FragmentActivity() {
     private var listAddGroupBtn: TextView? = null
     /** v1.4.7: 선택 막대 '🗑 삭제' — 메모 카드 선택 중에만 보인다 (카테고리 칩 선택 때는 숨김) */
     private var listDeleteBtn: TextView? = null
+    /** v1.5.6: 그룹 폴더 안에서만 보이는 '그룹에서 빼기' — 고른 메모를 이 그룹의 memoIds 에서 뺀다 */
+    private var listRemoveGroupBtn: TextView? = null
+    /** v1.5.6: 그룹 폴더에서 '이 그룹에 새 메모 작성' 으로 연 새 메모가 저장되면 들어갈 그룹 ID */
+    private var pendingNewMemoGroupId: String? = null
     /** v1.4.1: 선택 모드 한 줄 안내 배너 ("묶을 항목 2개 이상을 눌러 선택하세요") */
     private var listSelectionHint: TextView? = null
     private var snackbarView: View? = null
@@ -1260,10 +1267,12 @@ class MainActivity : FragmentActivity() {
         clearModalPinState()
         screenHost.removeAllViews()
         listCardsHost = null; listTagRow = null; listTagScroll = null; listCountLabel = null; listQuickPill = null
+        listDragLockPill = null
         listScroll = null
         listSelectionBar = null; listSelectionCount = null; listBundleBtn = null; listNewBtn = null
-        listAddGroupBtn = null; listDeleteBtn = null
+        listAddGroupBtn = null; listDeleteBtn = null; listRemoveGroupBtn = null
         listSelectionHint = null
+        pendingNewMemoGroupId = null
         listTranslationStatus = null
         listMoveUpBtn = null; listMoveDownBtn = null
         currentVisibleMemos = emptyList()
@@ -1316,6 +1325,18 @@ class MainActivity : FragmentActivity() {
         }
         listQuickPill = quickPill
         quickRow.addView(quickPill, lpWrap())
+        // v1.5.6: 오른쪽 바로 옆에 순서 잠금 알약 — 왼손 엄지가 닿는 왼쪽 위, 스크롤 중 멋대로 순서가 바뀌지 않게 한다
+        val dragLockPill = TextView(this).apply {
+            textSize = 14.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(dp(13), dp(10), dp(13), dp(10))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onDragLockPillClick() }
+        }
+        listDragLockPill = dragLockPill
+        quickRow.addView(dragLockPill, lpWrap().also { it.marginStart = dp(8) })
         col.addView(quickRow)
 
         val search = EditText(this).apply {
@@ -1441,6 +1462,19 @@ class MainActivity : FragmentActivity() {
             isClickable = false
             setOnClickListener { onDeleteSelectedClick() }
         }
+        // v1.5.6: 그룹 폴더 안에서 고른 메모를 그 그룹에서 빼는 버튼 — 왼쪽 정렬, 메모 선택 중에만 보인다
+        val removeGroupBtn = btn(
+            getString(R.string.group_remove_from_btn),
+            rippleBg(rounded(pal.surface, 14f, pal.accent, 1.5f), pal.ripple),
+            pal.accent, 16f, 46
+        ).apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setPadding(dp(14), 0, dp(12), 0)
+            visibility = View.GONE
+            isEnabled = false
+            isClickable = false
+            setOnClickListener { onRemoveFromGroupClick() }
+        }
         val cancelBtn = tv(getString(R.string.quick_cancel_btn), 14f, pal.textSecondary, true, Gravity.CENTER).apply {
             background = rippleBg(rounded(pal.surface, 12f, pal.border, 1f), pal.ripple)
             setPadding(dp(12), dp(7), dp(12), dp(7))
@@ -1499,6 +1533,7 @@ class MainActivity : FragmentActivity() {
         }
         selBar.addView(selTopRow, lpMatch())
         selBar.addView(selRow, lpWrap().also { it.topMargin = dp(6) })
+        selBar.addView(removeGroupBtn, lpMatch().also { it.topMargin = dp(6) })
         selBar.addView(deleteBtn, lpMatch().also { it.topMargin = dp(6) })
         root.addView(selBar, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.START).also {
             it.setMargins(dp(18), 0, dp(18), dp(22))
@@ -1508,6 +1543,7 @@ class MainActivity : FragmentActivity() {
         listBundleBtn = bundleBtn
         listAddGroupBtn = addGroupBtn
         listDeleteBtn = deleteBtn
+        listRemoveGroupBtn = removeGroupBtn
         listMoveUpBtn = moveUpBtn
         listMoveDownBtn = moveDownBtn
 
@@ -1791,6 +1827,7 @@ class MainActivity : FragmentActivity() {
             else -> getString(R.string.list_count, filtered.size)
         }
         updateQuickPill()
+        updateDragLockPill()
         scheduleQuickTick(quickActive, now)
         updateSelectionBar()
 
@@ -1961,6 +1998,14 @@ class MainActivity : FragmentActivity() {
                 if (canDelete) rippleOnAccent() else pal.ripple
             )
             b.setTextColor(if (canDelete) pal.onAccent else pal.textTertiary)
+        }
+        // v1.5.6: '그룹에서 빼기' — 그룹 폴더 안에서 메모를 1개 이상 골랐을 때만 보인다
+        listRemoveGroupBtn?.let { b ->
+            val showRemove = mode == SELECT_MEMOS && activeGroupId != null && count >= 1
+            b.visibility = if (showRemove) View.VISIBLE else View.GONE
+            b.isEnabled = showRemove
+            b.isClickable = showRemove
+            b.alpha = if (showRemove) 1f else 0.4f
         }
         listBundleBtn?.let { b ->
             b.isEnabled = can
@@ -2142,7 +2187,8 @@ class MainActivity : FragmentActivity() {
                     if (cardPressArmed) {
                         val dx = abs(ev.rawX - cardPressDownRawX)
                         val dy = abs(ev.rawY - cardPressDownRawY)
-                        if (dy > cardTouchSlop && dy >= dx * 0.75f) {
+                        // v1.5.6: 순서 잠금 중에는 길게 눌러도 끌기로 넘어가지 않는다 (길게 눌러 여러 개 선택은 손을 뗄 때 그대로 동작)
+                        if (DragLockPolicy.canDragFromLongPress(prefs.dragReorderLocked) && dy > cardTouchSlop && dy >= dx * 0.75f) {
                             startCardDrag(card, memoId, cardPressDownRawY)
                             if (dragActive && dragCard === card) updateCardDrag(ev.rawY)
                         }
@@ -2233,6 +2279,8 @@ class MainActivity : FragmentActivity() {
     private fun startCardDrag(card: View, memoId: String, downRawY: Float) {
         try {
             if (dragActive) return
+            // v1.5.6: 순서 잠금 중에는 ⠿ 손잡이·길게 눌러 끌기 모두 드래그를 시작하지 않는다
+            if (!DragLockPolicy.canStartDrag(prefs.dragReorderLocked)) return
             val host = listCardsHost ?: return
             val scroll = listScroll ?: return
             val views = ArrayList<View>()
@@ -2480,6 +2528,54 @@ class MainActivity : FragmentActivity() {
         clearCardPressAll()
     }
 
+    // ---------------------------------------------------------------- v1.5.6 그룹에서 빼기 · 그룹 memoIds 정리
+
+    /**
+     * v1.5.6: 그룹 폴더 안에서 선택 막대 '그룹에서 빼기'를 누르면 고른 메모를 이 그룹에서만 뺀다.
+     * - 지금 그룹에 들어 있는 메모 ID 를 memoIds 로 고정한 뒤 고른 ID 만 지우고, 그룹 태그도 비운다
+     *   (옛 태그 기반 그룹이었어도 뺀 메모가 태그가 겹친다는 이유로 다시 들어오지 않는다).
+     * - 뺀 메모 자체와 다른 그룹은 건드리지 않는다 — 다른 그룹에 남거나 '전체' 목록으로 돌아간다.
+     */
+    private fun onRemoveFromGroupClick() {
+        if (selectionMode != SELECT_MEMOS) return
+        val gid = activeGroupId ?: return
+        val g = tagGroups.firstOrNull { it.id == gid } ?: return
+        val ids = selectedMemoIds.toList()
+        if (ids.isEmpty()) return
+        val all = memos.toList()
+        val before = TagGroups.memberIds(g, all).toHashSet()
+        val removedCount = ids.count { it in before }
+        if (removedCount == 0) {
+            showToast(R.string.group_remove_none)
+            return
+        }
+        val updated = QuickGroups.removeMemosFromGroup(g, all, ids)
+        val next = tagGroups.map { if (it.id == g.id) updated else it }
+        hapticConfirm()
+        clearSelectionState()
+        if (currentScreen == SCREEN_LIST) refreshList()
+        commitTagGroups(next) {
+            if (currentScreen == SCREEN_LIST) refreshList()
+            showSnackbar(getString(R.string.group_remove_done_msg, updated.name, removedCount), null, null)
+        }
+    }
+
+    /** v1.5.6: 메모가 영구 삭제되면 모든 그룹의 memoIds 에서 그 ID 를 정리해 저장한다 */
+    private fun pruneGroupMemoIdsAfterRemoval(removedIds: Collection<String>) {
+        if (removedIds.isEmpty() || tagGroups.isEmpty()) return
+        val current = tagGroups.toList()
+        val next = TagGroups.pruneMemoIds(current, removedIds)
+        if (next == current) return
+        tagGroups.clear()
+        tagGroups.addAll(next)
+        worker.execute {
+            try {
+                vault.saveTagGroups(next)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- v1.4.7 목록에서 선택한 메모 삭제
 
     /** v1.4.7: 선택 막대 '🗑 삭제' — 메모 카드를 고른 상태(SELECT_MEMOS)에서만 동작한다 */
@@ -2558,6 +2654,8 @@ class MainActivity : FragmentActivity() {
                 memos.removeAll { ids.contains(it.id) }
                 // v1.5.1: 지워진 메모 ID 를 사용자 지정 순서에서도 정리
                 pruneMemoOrderAfterRemoval()
+                // v1.5.6: 지워진 메모 ID 를 그룹 memoIds 에서도 정리
+                pruneGroupMemoIdsAfterRemoval(ids)
                 if (currentScreen == SCREEN_LIST) refreshList()
                 showToast(getString(R.string.delete_selected_done, count))
             }
@@ -2919,81 +3017,46 @@ class MainActivity : FragmentActivity() {
     }
 
     /**
-     * v1.4.4: 태그가 하나도 없는 그룹이면 대표 태그(정규화한 그룹 이름)를 그룹 태그로 추가해 둠.
-     * 그래야 대표 태그를 붙여 넣은 메모가 그 그룹 폴더 안에 실제로 보인다.
-     */
-    private fun ensureGroupPrimaryTag(groupId: String): TagGroup? {
-        val g = tagGroups.firstOrNull { it.id == groupId } ?: return null
-        val target = TagGroups.ensurePrimaryTag(g)
-        if (target != g) {
-            val next = tagGroups.toMutableList()
-            val idx = next.indexOfFirst { it.id == g.id }
-            if (idx >= 0) next[idx] = target
-            tagGroups.clear()
-            tagGroups.addAll(next)
-            worker.execute {
-                try {
-                    vault.saveTagGroups(next)
-                } catch (_: Throwable) {
-                }
-            }
-        }
-        return target
-    }
-
-    /**
-     * v1.4.4: 고른 메모들을 기존 그룹 폴더에 넣는다 — 그룹 대표 태그를 기존 태그를 지우지 않고 붙인다.
-     * 잠금 상태·isSecret·나머지 필드는 그대로. 모두 저장한 뒤에만 메모리에 반영하고
-     * 그 그룹 폴더로 전환해 바로 다시 그린다.
+     * v1.5.6: 고른 메모들을 기존 그룹 폴더에 넣는다 — 메모의 태그는 바꾸지 않고 그 그룹의 memoIds 에 ID 를 더한다.
+     * 옛 태그 기반 그룹이면 먼저 지금 맞는 메모를 memoIds 로 고정하므로 넣기 전에 보이던 메모가 사라지지 않고,
+     * 태그가 겹치는 무관한 메모가 끌려오지도 않는다. 저장한 뒤 그 그룹 폴더로 전환해 바로 다시 그린다.
      */
     private fun commitMemosIntoGroup(
         memoIds: Collection<String>,
         groupId: String,
         onDone: ((addedCount: Int, group: TagGroup) -> Unit)? = null
     ) {
-        val target = ensureGroupPrimaryTag(groupId) ?: return
+        val g = tagGroups.firstOrNull { it.id == groupId } ?: return
         val selected = memos.filter { memoIds.contains(it.id) }
         if (selected.isEmpty()) {
             showToast(R.string.quick_no_items)
             return
         }
-        val plan = QuickGroups.addMemosToGroup(selected, target)
-        // 태그가 실제로 새로 붙은 메모만 저장한다 (이미 그룹에 있던 메모는 그대로)
-        val toSave = plan.updatedMemos.filter { updated -> memos.firstOrNull { it.id == updated.id } != updated }
-        val addedCount = plan.updatedMemos.count { TagGroups.matches(it, target) }
+        val plan = QuickGroups.addMemosToGroup(selected, g, memos.toList())
+        val next = tagGroups.map { if (it.id == g.id) plan.group else it }
+        val addedCount = plan.addedCount
         hapticConfirm()
         clearSelectionState()
         if (currentScreen == SCREEN_LIST) refreshList()
-        worker.execute {
-            try {
-                for (m in toSave) vault.saveMemo(m)
-            } catch (e: Throwable) {
-                main.post {
-                    showAlertText(getString(R.string.editor_save_failed, e.message ?: e.javaClass.simpleName))
-                }
-                return@execute
-            }
-            main.post {
-                if (!Session.unlocked) return@post
-                for (u in toSave) {
-                    val idx = memos.indexOfFirst { it.id == u.id }
-                    if (idx >= 0) memos[idx] = u
-                }
-                activeGroupId = target.id
-                activeTag = null
-                if (currentScreen == SCREEN_LIST) refreshList()
-                onDone?.invoke(addedCount, target)
-            }
+        commitTagGroups(next) {
+            if (!Session.unlocked) return@commitTagGroups
+            activeGroupId = plan.group.id
+            activeTag = null
+            if (currentScreen == SCREEN_LIST) refreshList()
+            onDone?.invoke(addedCount, plan.group)
         }
     }
 
-    /** v1.4.4: 그룹 폴더의 '+ 추가' → '이 그룹에 새 메모 작성' : 그룹 대표 태그를 미리 붙여 편집기를 연다 */
+    /**
+     * v1.5.6: 그룹 폴더의 '+ 추가' → '이 그룹에 새 메모 작성': 태그를 붙이지 않고 빈 새 메모를 연다.
+     * 저장하면 [saveEditor] 가 그 새 메모의 ID 를 이 그룹의 memoIds 에 넣는다 (옛 태그 기반 그룹이면 먼저 고정).
+     */
     private fun openNewMemoInGroup(group: TagGroup) {
-        val target = ensureGroupPrimaryTag(group.id) ?: group
-        openNewMemo(prefillTags = listOf(TagGroups.primaryTag(target)))
+        openNewMemo()
+        pendingNewMemoGroupId = group.id
     }
 
-    /** v1.4.4: 목록의 '+ 새 메모' — 그룹 폴더 안이면 그 그룹의 대표 태그를 미리 붙여 폴더 안에 저장되게 한다 */
+    /** v1.4.4: 목록의 '+ 새 메모' — 그룹 폴더 안이면 저장 시 그 그룹의 memoIds 에 들어가게 한다 */
     private fun openNewMemoForCurrentView() {
         val g = activeGroupId?.let { id -> tagGroups.firstOrNull { it.id == id } }
         if (g != null) openNewMemoInGroup(g) else openNewMemo()
@@ -3236,6 +3299,33 @@ class MainActivity : FragmentActivity() {
             pill.setTextColor(pal.accent)
             pill.background = rippleBg(rounded(pal.surface2, 16f, pal.accent, 1.5f), pal.ripple)
         }
+    }
+
+    /**
+     * v1.5.6: 순서 잠금 알약 표시 — 잠금 중이면 중립 테두리 '🔒 순서 잠금', 풀려 있으면 파란 '↕ 순서 이동'.
+     */
+    private fun updateDragLockPill() {
+        val pill = listDragLockPill ?: return
+        val locked = prefs.dragReorderLocked
+        if (locked) {
+            pill.text = getString(R.string.list_drag_lock_locked)
+            pill.setTextColor(pal.text)
+            pill.background = rippleBg(rounded(pal.surface2, 16f, pal.border, 1.5f), pal.ripple)
+        } else {
+            pill.text = getString(R.string.list_drag_lock_unlocked)
+            pill.setTextColor(pal.onAccent)
+            pill.background = rippleBg(rounded(pal.accent, 16f), rippleOnAccent())
+        }
+        pill.contentDescription = getString(R.string.list_drag_lock_toggle_desc)
+    }
+
+    /** v1.5.6: 알약을 누를 때마다 순서 잠금 ↔ 순서 이동을 바꾼다 (저장된 메모 순서는 건드리지 않는다) */
+    private fun onDragLockPillClick() {
+        prefs.dragReorderLocked = !prefs.dragReorderLocked
+        val locked = prefs.dragReorderLocked
+        hapticConfirm()
+        showToast(if (locked) R.string.settings_drag_lock_on_toast else R.string.settings_drag_lock_off_toast)
+        if (currentScreen == SCREEN_LIST) refreshList()
     }
 
     /** 빠른 확인 남은 분 표시/만료를 갱신하도록 예약 */
@@ -4114,12 +4204,21 @@ class MainActivity : FragmentActivity() {
         // (길게 눌러 여러 개 선택하는 모드에서는 숨겨 ↑ ↓ 버튼과 역할이 겹치지 않게 한다)
         // 터치 영역은 그대로 40×44dp, 📌 버튼과는 8dp 간격(카드 오른쪽 여백 8dp)
         if (selectionMode == null) {
+            val dragLocked = prefs.dragReorderLocked
+            val handleEnabled = DragLockPolicy.handleEnabled(dragLocked)
             val handle = tv("⠿", 20f, pal.textTertiary, true, Gravity.CENTER).apply {
                 contentDescription = getString(R.string.list_drag_handle_desc)
-                background = rippleBg(rounded(Color.TRANSPARENT, 10f), pal.ripple)
-                isClickable = true
-                isFocusable = true
-                setOnTouchListener(dragHandleListener(card, m.id))
+                // v1.5.6: 순서 잠금 중에는 ⠿ 손잡이를 흐리게(0.28f) 하고 드래그 터치를 받지 않는다
+                alpha = DragLockPolicy.handleAlpha(dragLocked)
+                if (handleEnabled) {
+                    background = rippleBg(rounded(Color.TRANSPARENT, 10f), pal.ripple)
+                    isClickable = true
+                    isFocusable = true
+                    setOnTouchListener(dragHandleListener(card, m.id))
+                } else {
+                    isClickable = false
+                    isFocusable = false
+                }
             }
             card.addView(handle, LinearLayout.LayoutParams(dp(40), dp(44)).also { it.marginStart = dp(8) })
         }
@@ -4208,6 +4307,7 @@ class MainActivity : FragmentActivity() {
     private fun openNewMemo(prefillTags: List<String> = emptyList()) {
         clearSelectionState()
         dismissSnackbar()
+        pendingNewMemoGroupId = null
         val now = System.currentTimeMillis()
         // v1.4.4: 그룹 폴더 안에서 시작한 새 메모는 그룹 대표 태그가 미리 붙어 저장되자마자 그 폴더 안에 들어간다
         val initialTags = TagGroups.normalizeTags(prefillTags).joinToString(", ")
@@ -4227,6 +4327,7 @@ class MainActivity : FragmentActivity() {
     private fun openMemo(m: MemoRecord) {
         clearSelectionState()
         dismissSnackbar()
+        pendingNewMemoGroupId = null
         // 잠긴 메모(개별 비밀번호 또는 비밀 메모)는 10분 빠른 확인 중이 아니면 먼저 확인한다
         if (m.isLocked && !isQuickUnlocked()) {
             var record = m
@@ -5204,11 +5305,24 @@ class MainActivity : FragmentActivity() {
         )
         val removedPhotos = d.originalPhotoIds - memo.photoIds.toSet()
         val draftId = d.id
+        val isNewMemo = d.isNew
+        // v1.5.6: 그룹 폴더 안에서 새로 쓴 메모면 저장과 함께 그 그룹의 memoIds 에 넣는다
+        val joinPlan = if (isNewMemo) {
+            pendingNewMemoGroupId?.let { gid ->
+                tagGroups.firstOrNull { it.id == gid }?.let { g ->
+                    QuickGroups.addMemosToGroup(listOf(memo), g, memos.toList())
+                }
+            }
+        } else null
+        val groupsAfterJoin = if (joinPlan != null) {
+            tagGroups.map { if (it.id == joinPlan.group.id) joinPlan.group else it }
+        } else null
         editorSaveBtn?.isEnabled = false
         worker.execute {
             try {
                 vault.saveMemo(memo)
                 for (pid in removedPhotos) vault.deletePhoto(pid)
+                if (groupsAfterJoin != null) vault.saveTagGroups(groupsAfterJoin)
             } catch (e: Throwable) {
                 main.post {
                     editorSaveBtn?.isEnabled = true
@@ -5223,6 +5337,13 @@ class MainActivity : FragmentActivity() {
                 // v1.5.0: 수정된 메모의 옛 번역 캐시는 무효 (updatedAt 이 바뀌어 새로 번역된다)
                 translator.evictMemo(memo.id)
                 draft = null
+                pendingNewMemoGroupId = null
+                if (groupsAfterJoin != null && joinPlan != null) {
+                    tagGroups.clear()
+                    tagGroups.addAll(groupsAfterJoin)
+                    activeGroupId = joinPlan.group.id
+                    activeTag = null
+                }
                 listScroll?.scrollTo(0, 0)
                 showToast(R.string.editor_saved)
                 showList()
@@ -5258,7 +5379,10 @@ class MainActivity : FragmentActivity() {
                 safeDeletePhotoAsync(p.photoId)
             }
         }
-        if (draft === d) draft = null
+        if (draft === d) {
+            draft = null
+            pendingNewMemoGroupId = null
+        }
     }
 
     private fun confirmDeleteMemo(d: Draft) {
@@ -5289,6 +5413,8 @@ class MainActivity : FragmentActivity() {
                 memos.removeAll { it.id == d.id }
                 // v1.5.1: 지워진 메모 ID 를 사용자 지정 순서에서도 정리
                 pruneMemoOrderAfterRemoval()
+                // v1.5.6: 지워진 메모 ID 를 그룹 memoIds 에서도 정리
+                pruneGroupMemoIdsAfterRemoval(listOf(d.id))
                 translator.evictMemo(d.id)
                 showToast(R.string.editor_deleted)
                 showList()
@@ -5675,6 +5801,8 @@ class MainActivity : FragmentActivity() {
             val n = TagGroups.normalizeTag(raw)
             if (n.isNotEmpty()) checkedKeys.add(n.lowercase(Locale.ROOT))
         }
+        // v1.5.6: 메모 ID 기반 그룹은 태그가 아니라 고른 메모를 직접 담는 폴더 → 이름 변경·삭제만 보여 준다
+        val isMemoFolder = group.memoIds.isNotEmpty()
 
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -5694,11 +5822,22 @@ class MainActivity : FragmentActivity() {
         }
         col.addView(nameEt, lpMatch())
 
-        col.addView(
-            tv(getString(R.string.tag_group_tags_label), 14f, pal.textSecondary, true)
-                .also { it.setPadding(dp(2), dp(14), dp(2), dp(4)) },
-            lpMatch()
-        )
+        if (!isMemoFolder) {
+            col.addView(
+                tv(getString(R.string.tag_group_tags_label), 14f, pal.textSecondary, true)
+                    .also { it.setPadding(dp(2), dp(14), dp(2), dp(4)) },
+                lpMatch()
+            )
+        } else {
+            col.addView(
+                tv(getString(R.string.tag_group_memo_folder_note), 14f, pal.textSecondary)
+                    .also {
+                        it.setPadding(dp(2), dp(14), dp(2), dp(4))
+                        it.setLineSpacing(0f, 1.2f)
+                    },
+                lpMatch()
+            )
+        }
 
         val checksHost = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val checks = HashMap<String, CheckBox>()
@@ -5733,7 +5872,7 @@ class MainActivity : FragmentActivity() {
             emptyHint.visibility = if (checks.isEmpty()) View.VISIBLE else View.GONE
         }
         refreshEmptyHint()
-        col.addView(checksHost, lpMatch())
+        if (!isMemoFolder) col.addView(checksHost, lpMatch())
 
         // 새 카테고리 추가 — 그룹을 만들면서 바로 새 카테고리 이름을 넣을 수 있다 (예: A목록, C목록)
         val addRow = LinearLayout(this).apply {
@@ -5773,7 +5912,7 @@ class MainActivity : FragmentActivity() {
             }
         }
         addRow.addView(addBtn, lpWrap().also { it.marginStart = dp(8) })
-        col.addView(addRow, lpMatch().also { it.topMargin = dp(14) })
+        if (!isMemoFolder) col.addView(addRow, lpMatch().also { it.topMargin = dp(14) })
 
         val scroll = ScrollView(this).apply {
             addView(col, ViewGroup.LayoutParams(MATCH, WRAP))
@@ -5800,9 +5939,9 @@ class MainActivity : FragmentActivity() {
                     nameEt.requestFocus()
                     return@setOnClickListener
                 }
-                // 체크한 카테고리 (화면에 보여 준 순서대로)
-                val selected = ordered.entries.filter { checkedKeys.contains(it.key) }.map { it.value }
-                if (selected.isEmpty()) {
+                // 체크한 카테고리 (화면에 보여 준 순서대로) — 메모 ID 기반 그룹은 태그를 그대로 두고 이름만 바꾼다
+                val selected = if (isMemoFolder) group.tags else ordered.entries.filter { checkedKeys.contains(it.key) }.map { it.value }
+                if (selected.isEmpty() && !isMemoFolder) {
                     showToast(R.string.tag_group_need_tags)
                     return@setOnClickListener
                 }
@@ -6069,6 +6208,28 @@ class MainActivity : FragmentActivity() {
 
         // ---- 화면
         col.addView(sectionHeader(getString(R.string.settings_section_display)))
+        // v1.5.6: 목록 순서 잠금 — 기본 켜짐. 목록 화면 '빠른 확인' 옆 알약과 같은 설정을 미러링한다
+        val dragLockRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(pal.surface, 14f, pal.border, 1f)
+            setPadding(dp(16), dp(8), dp(12), dp(8))
+        }
+        val dragLockCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        dragLockCol.addView(tv(getString(R.string.settings_drag_lock), 16f, pal.text, true), lpMatch())
+        dragLockCol.addView(
+            tv(getString(R.string.settings_drag_lock_desc), 13f, pal.textTertiary).apply { setLineSpacing(0f, 1.15f) },
+            lpMatch().also { it.topMargin = dp(2) }
+        )
+        dragLockRow.addView(dragLockCol, LinearLayout.LayoutParams(0, WRAP, 1f))
+        val dragLockSwitch = Switch(this).apply { isChecked = prefs.dragReorderLocked }
+        dragLockSwitch.setOnCheckedChangeListener { _, checked ->
+            if (prefs.dragReorderLocked == checked) return@setOnCheckedChangeListener
+            prefs.dragReorderLocked = checked
+            showToast(if (checked) R.string.settings_drag_lock_on_toast else R.string.settings_drag_lock_off_toast)
+        }
+        dragLockRow.addView(dragLockSwitch)
+        col.addView(dragLockRow, lpMatch().also { it.topMargin = dp(8) })
         val themeRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -6779,6 +6940,7 @@ class MainActivity : FragmentActivity() {
                     memos.clear()
                     memos.addAll(plan.kept)
                     memoOrder = nextOrder
+                    pruneGroupMemoIdsAfterRemoval(plan.removedIds)
                     for (id in plan.removedIds) translator.evictMemo(id)
                     for (pid in plan.removedPhotoIds) thumbCache.remove(pid)
                     showToast(getString(R.string.dedup_done, plan.duplicateCount))

@@ -17,11 +17,19 @@ import java.util.Locale
  *   태그 칩·검색으로 노출하지 않는다.
  * - v1.4.3 폴더 동작: 어떤 그룹에든 들어 있는 메모는 기본 '전체' 목록(그룹·태그 필터 없음 · 검색어 없음)에 보이지 않고
  *   그 그룹 안에서만 보인다. 검색(검색어 있음)은 그룹에 든 메모까지 전체에서 찾는다.
+ * - v1.5.6 메모 ID 기반 그룹(memoIds): 메모 카드를 길게 눌러 묶은 그룹은 태그가 아니라 이 그룹에 넣은 메모 ID 목록
+ *   ([memoIds])으로만 일치를 판단한다. 그래서 다른 그룹과 태그가 겹쳐도 메모가 섞이지 않는다. [memoIds] 가 비어 있으면
+ *   (v1.5.6 이전에 만든 태그 기반 그룹 · 카테고리 칩으로 묶은 그룹) 예전처럼 태그 OR 일치로 판단한다.
  */
 data class TagGroup(
     val id: String,
     val name: String,
-    val tags: List<String>
+    val tags: List<String>,
+    /**
+     * v1.5.6: 이 폴더에 직접 넣은 메모 ID 목록. 비어 있지 않으면 [TagGroups.matches] 는 태그를 보지 않고 이 목록만 본다.
+     * 비어 있으면 예전 태그 OR 일치(v1.5.6 이전 그룹·카테고리 칩 묶기).
+     */
+    val memoIds: List<String> = emptyList()
 )
 
 object TagGroups {
@@ -29,6 +37,8 @@ object TagGroups {
     const val MAX_TAG_LENGTH = 30
     const val MAX_TAGS = 60
     const val MAX_GROUPS = 200
+    /** v1.5.6: 한 그룹에 직접 담을 수 있는 메모 ID 최대 개수 */
+    const val MAX_MEMO_IDS = 5_000
 
     /** 태그 이름 정리: 앞뒤 공백 제거 → 맨 앞 '#' 제거 → 다시 공백 제거 → 30자 제한 */
     fun normalizeTag(raw: String): String =
@@ -51,18 +61,38 @@ object TagGroups {
     /** 그룹 이름 정리: 앞뒤 공백 제거, 40자 제한 (빈 이름은 그대로 빈 문자열) */
     fun normalizeName(raw: String): String = raw.trim().take(MAX_NAME_LENGTH).trim()
 
-    /** 새 그룹 만들기 — 빈 이름은 거부한다 */
-    fun create(name: String, tags: List<String>, id: String): TagGroup {
-        val n = normalizeName(name)
-        require(n.isNotEmpty()) { "그룹 이름이 비어 있습니다" }
-        return TagGroup(id = id, name = n, tags = normalizeTags(tags))
+    /**
+     * v1.5.6: 메모 ID 목록 정리 — 앞뒤 공백 제거, 빈 것 버림, 중복 제거(먼저 나온 것 유지), 최대 [MAX_MEMO_IDS] 개.
+     */
+    fun normalizeMemoIds(raw: List<String>): List<String> {
+        val seen = HashSet<String>()
+        val out = ArrayList<String>()
+        for (r in raw) {
+            val id = r.trim()
+            if (id.isEmpty()) continue
+            if (seen.add(id)) out.add(id)
+            if (out.size >= MAX_MEMO_IDS) break
+        }
+        return out
     }
 
-    /** 기존 그룹의 이름·태그를 바꾼 새 그룹 — 빈 이름은 거부한다 */
-    fun withChanges(group: TagGroup, name: String, tags: List<String>): TagGroup {
+    /** 새 그룹 만들기 — 빈 이름은 거부한다 */
+    fun create(name: String, tags: List<String>, id: String, memoIds: List<String> = emptyList()): TagGroup {
         val n = normalizeName(name)
         require(n.isNotEmpty()) { "그룹 이름이 비어 있습니다" }
-        return group.copy(name = n, tags = normalizeTags(tags))
+        return TagGroup(id = id, name = n, tags = normalizeTags(tags), memoIds = normalizeMemoIds(memoIds))
+    }
+
+    /** 기존 그룹의 이름·태그를 바꾼 새 그룹 — 빈 이름은 거부한다. v1.5.6: memoIds 는 기본 그대로 보존한다 */
+    fun withChanges(
+        group: TagGroup,
+        name: String,
+        tags: List<String>,
+        memoIds: List<String> = group.memoIds
+    ): TagGroup {
+        val n = normalizeName(name)
+        require(n.isNotEmpty()) { "그룹 이름이 비어 있습니다" }
+        return group.copy(name = n, tags = normalizeTags(tags), memoIds = normalizeMemoIds(memoIds))
     }
 
     /**
@@ -109,7 +139,14 @@ object TagGroups {
             if (name.isEmpty()) continue
             if (!isValidId(g.id)) continue
             if (!seenIds.add(g.id)) continue
-            out.add(TagGroup(id = g.id, name = name, tags = normalizeTags(g.tags)))
+            out.add(
+                TagGroup(
+                    id = g.id,
+                    name = name,
+                    tags = normalizeTags(g.tags),
+                    memoIds = normalizeMemoIds(g.memoIds)
+                )
+            )
             if (out.size >= MAX_GROUPS) break
         }
         return out
@@ -122,9 +159,58 @@ object TagGroups {
         return group.tags.any { normalizeTag(it).lowercase(Locale.ROOT) == key }
     }
 
-    /** 메모가 그룹의 어떤 태그든 하나라도 가지고 있는가 (OR 일치) */
+    /**
+     * 메모가 이 그룹에 들어 있는가 (v1.5.6).
+     * - [TagGroup.memoIds] 가 비어 있지 않으면: 오직 그 ID 목록에 있을 때만 true — 태그가 겹쳐도 다른 메모가 섞이지 않는다.
+     * - 비어 있으면(옛 그룹·카테고리 칩 묶기): 예전처럼 메모의 어떤 태그든 하나라도 있으면 true (OR 일치).
+     */
     fun matches(memo: MemoRecord, group: TagGroup): Boolean =
-        memo.tags.any { containsTag(group, it) }
+        if (group.memoIds.isNotEmpty()) group.memoIds.contains(memo.id)
+        else memo.tags.any { containsTag(group, it) }
+
+    /** 이 그룹이 메모 ID 기반(폴더 격리)인가 — false 면 옛 태그 기반 그룹 */
+    fun isMemoBased(group: TagGroup): Boolean = group.memoIds.isNotEmpty()
+
+    /**
+     * v1.5.6: 이 그룹에 지금 들어 있는 메모 ID 목록.
+     * - 메모 ID 기반 그룹: 저장된 memoIds 그대로
+     * - 옛 태그 기반 그룹: 전체 메모 중 지금 태그가 맞는 메모 ID 를 모아서 돌려준다 (아직 저장은 하지 않음)
+     */
+    fun memberIds(group: TagGroup, allMemos: List<MemoRecord>): List<String> =
+        if (group.memoIds.isNotEmpty()) normalizeMemoIds(group.memoIds)
+        else normalizeMemoIds(allMemos.filter { matches(it, group) }.map { it.id })
+
+    /**
+     * v1.5.6: 옛 태그 기반 그룹을 메모 ID 기반으로 바꾼다(현재 맞는 메모를 memoIds 로 고정, 태그는 비움).
+     * 이미 메모 ID 기반이면 그대로 돌려준다.
+     */
+    fun withMaterializedMemoIds(group: TagGroup, allMemos: List<MemoRecord>): TagGroup {
+        if (group.memoIds.isNotEmpty()) return group
+        val ids = normalizeMemoIds(allMemos.filter { matches(it, group) }.map { it.id })
+        return group.copy(tags = emptyList(), memoIds = ids)
+    }
+
+    /**
+     * v1.5.6 '그룹에서 빼기': 지금 그룹에 들어 있는 메모 ID 를 memoIds 로 고정한 뒤 고른 ID 만 뺀다.
+     * 태그도 비우므로 뺀 메모가 태그가 겹친다는 이유로 다시 들어오지 않는다.
+     */
+    fun removeMemosFromGroup(group: TagGroup, allMemos: List<MemoRecord>, removeIds: Collection<String>): TagGroup {
+        val base = withMaterializedMemoIds(group, allMemos)
+        val remove = removeIds.map { it.trim() }.filter { it.isNotEmpty() }.toHashSet()
+        val kept = normalizeMemoIds(base.memoIds.filterNot { it in remove })
+        return base.copy(tags = emptyList(), memoIds = kept)
+    }
+
+    /** v1.5.6: 메모가 영구 삭제되면 모든 그룹의 memoIds 에서 그 ID 를 정리한다 (옛 태그 기반 그룹은 건드리지 않음) */
+    fun pruneMemoIds(groups: List<TagGroup>, removedIds: Collection<String>): List<TagGroup> {
+        if (removedIds.isEmpty()) return groups
+        val removed = removedIds.map { it.trim() }.filter { it.isNotEmpty() }.toHashSet()
+        if (removed.isEmpty()) return groups
+        return groups.map { g ->
+            if (g.memoIds.isEmpty() || g.memoIds.none { it in removed }) g
+            else g.copy(memoIds = g.memoIds.filterNot { it in removed })
+        }
+    }
 
     /** 그룹 삭제: 그룹 목록에서만 뺀다 — 메모·태그는 절대 건드리지 않는다 */
     fun without(groups: List<TagGroup>, id: String): List<TagGroup> =
@@ -150,9 +236,12 @@ object TagGroups {
             if (out.size >= MAX_GROUPS) break
             val cleaned = normalizeAll(listOf(raw))
             if (cleaned.isEmpty()) continue
-            val g = cleaned[0]
+            var g = cleaned[0]
             val at = indexById[g.id]
             if (at != null) {
+                // v1.5.6: 같은 ID 의 그룹은 백업의 내용을 따르되, memoIds 는 합집합으로 모아 어느 쪽 메모도 잃지 않는다
+                val mergedIds = normalizeMemoIds(out[at].memoIds + g.memoIds)
+                if (mergedIds != g.memoIds) g = g.copy(memoIds = mergedIds)
                 if (out[at] != g) {
                     out[at] = g
                     seenFingerprints.add(fingerprint(g))
@@ -167,11 +256,12 @@ object TagGroups {
         return out
     }
 
-    /** 그룹 지문: 정리된 이름(대소문자 무시) + 정리된 태그를 정렬한 목록(대소문자 무시) */
+    /** 그룹 지문: 정리된 이름(대소문자 무시) + 정리된 태그를 정렬한 목록(대소문자 무시) + v1.5.6 memoIds 를 정렬한 목록 */
     fun fingerprint(group: TagGroup): String {
         val name = normalizeName(group.name).lowercase(Locale.ROOT)
         val tags = normalizeTags(group.tags).map { it.lowercase(Locale.ROOT) }.sorted()
-        return name + "\u0000" + tags.joinToString("\u001F")
+        val ids = normalizeMemoIds(group.memoIds).sorted()
+        return name + "\u0000" + tags.joinToString("\u001F") + "\u0000" + ids.joinToString("\u001F")
     }
 
     /**
@@ -184,7 +274,7 @@ object TagGroups {
             .distinct()
             .sorted()
 
-    /** 이 메모가 어느 그룹에든(하나라도) 들어 있는가 — 그룹 태그와 하나라도 일치하면 true (OR, 대소문자·'#'·공백 무시) */
+    /** 이 메모가 어느 그룹에든(하나라도) 들어 있는가 — [matches] 를 따르므로 memoIds 그룹이면 ID 로만 판단한다 */
     fun belongsToAnyGroup(memo: MemoRecord, groups: List<TagGroup>): Boolean =
         groups.any { matches(memo, it) }
 

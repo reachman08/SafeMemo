@@ -321,6 +321,19 @@
     <string name="group_tags_added_msg">「%1$s」グループにカテゴリ%2$d件追加しました</string>
     <string name="group_tags_already_in">そのカテゴリはすでにこのグループにあります。</string>
     <string name="quick_select_hint_one">1件から➕グループに追加で既存グループに入れられます。新規グループは2件から。</string>
+    <!-- v1.5.6: グループから外す · メモIDフォルダの案内 -->
+    <string name="group_remove_from_btn">➖ グループから外す</string>
+    <string name="group_remove_done_msg">「%1$s」グループから%2$d件外しました</string>
+    <string name="group_remove_none">このグループから外すメモがありません</string>
+    <string name="tag_group_memo_folder_note">このグループは選んだメモだけを直接入れるフォルダです。タグが重なっても他のメモは混ざりません。</string>
+    <!-- v1.5.6: 順序ロック（ドラッグ移動ロック） -->
+    <string name="list_drag_lock_locked">🔒 順序ロック</string>
+    <string name="list_drag_lock_unlocked">↕ 並び替え</string>
+    <string name="list_drag_lock_toggle_desc">順序ロックの切り替え</string>
+    <string name="settings_drag_lock">メモの順序をロック（ドラッグ移動を無効）</string>
+    <string name="settings_drag_lock_desc">オンにすると⠿ハンドルと長押しドラッグがロックされます。長押しの複数選択はそのまま使えます。</string>
+    <string name="settings_drag_lock_on_toast">順序をロックしました — スクロールしてもメモは動きません</string>
+    <string name="settings_drag_lock_off_toast">並び替えをオンにしました — ⠿ ハンドルでドラッグして移動できます</string>
     <!-- v1.4.5: 内容の入力・貼り付け後にタイトル（一番上）へスクロール -->
     <string name="editor_scroll_top_btn">↑ 一番上</string>
     <string name="editor_scroll_top_desc">タイトル（一番上）へ移動</string>
