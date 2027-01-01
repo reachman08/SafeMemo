@@ -51,6 +51,7 @@ import androidx.fragment.app.FragmentActivity
 import com.jihoon.safememo.core.ArchiveCodec
 import com.jihoon.safememo.core.ArchiveData
 import com.jihoon.safememo.core.ArchivePhoto
+import com.jihoon.safememo.core.BackgroundResumePolicy
 import com.jihoon.safememo.core.BackupCrypto
 import com.jihoon.safememo.core.BackupExportPolicy
 import com.jihoon.safememo.core.DragLockPolicy
@@ -91,9 +92,11 @@ import kotlin.math.ceil
  * 비밀메모(SecretMemo) — 메인 화면 하나에서 화면 전환을 관리하는 단일 Activity.
  *
  * 화면: 잠금(PIN/생체) · PIN 설정 · 목록 · 편집 · 사진 뷰어 · 설정 · PIN 변경
- * 보안: FLAG_SECURE(화면 캡처/최근 앱 미리보기 차단), 백그라운드 전환 시 자동 잠금.
+ * 보안: FLAG_SECURE(화면 캡처/최근 앱 미리보기 차단).
+ *       v1.5.7: 다른 앱 전환으로 잠시 백그라운드에 나갔다 와도 보던 메모를 그대로 둔다 —
+ *       10분 해제 세션(절대 시각 quickUnlockedUntilMs)이 끝났을 때만 돌아왔을 때 잠그거나 닫는다(BackgroundResumePolicy).
  *       외부 화면(포토 피커, SAF 파일 선택/생성, 시스템 설치기, 공유 창)을 여는 동안에는
- *       Session.skipAutoLock 카운터로 자동 잠금을 잠시 건너뛴다.
+ *       Session.skipAutoLock 카운터로 잠금 검사를 건너뛴다.
  * 언어: 한국어(기본)/English/日本語 + 시스템 기본 — 설정에서 즉시 변경.
  */
 class MainActivity : FragmentActivity() {
@@ -139,6 +142,10 @@ class MainActivity : FragmentActivity() {
             /** v1.5.4: 파일 선택 창을 다녀온 뒤 이어서 쓸 백업 비밀번호·가져온 파일 (화면 회전에도 유지) */
             var pendingBackupPassword: CharArray? = null
             var pendingImportBytes: ByteArray? = null
+            /** v1.5.7: 목록 화면의 보던 자리(스크롤 위치·그룹/태그 필터) — 다른 앱·화면에 다녀와도 그대로 이어 본다 */
+            var listScrollY = 0
+            var listActiveGroupId: String? = null
+            var listActiveTag: String? = null
         }
 
         /** 무거운 암호화/파일 작업용 공용 워커 스레드 하나 (앱 전체 공유) */
@@ -155,6 +162,11 @@ class MainActivity : FragmentActivity() {
 
     private var currentScreen: String = SCREEN_LOCK
 
+    /** v1.5.7: onStop 으로 백그라운드에 나갔다가 onResume 으로 돌아왔는지 (그때만 해제 만료를 검사한다) */
+    private var resumedFromBackground = false
+    /** v1.5.7: 사진·파일 선택·설치기처럼 앱이 직접 연 외부 화면에서 돌아오는 경우에는 잠금 검사를 건너뛴다 */
+    private var skipLockCheckOnNextResume = false
+
     // 잠금 입력 상태
     private var failCount = 0
     private var lockUntil = 0L
@@ -165,9 +177,17 @@ class MainActivity : FragmentActivity() {
     /** v1.3.0+ 카테고리 그룹 (메모의 태그는 건드리지 않고 이름만 묶어 둔다. 암호화 파일 vault/tag_groups.enc) */
     private val tagGroups = mutableListOf<TagGroup>()
     private var searchQuery = ""
-    private var activeTag: String? = null
+    /**
+     * v1.5.7: 목록 필터(태그·그룹)는 Session 에 두어 다른 앱·화면에 다녀오거나 화면이 다시 만들어져도
+     * 보던 그룹·필터를 그대로 유지한다.
+     */
+    private var activeTag: String?
+        get() = Session.listActiveTag
+        set(value) { Session.listActiveTag = value }
     /** 현재 목록에 걸러 보여 주는 카테고리 그룹 ID (null 이면 그룹 필터 없음) */
-    private var activeGroupId: String? = null
+    private var activeGroupId: String?
+        get() = Session.listActiveGroupId
+        set(value) { Session.listActiveGroupId = value }
     private val thumbCache = HashMap<String, Bitmap>()
     private val thumbLoading = HashSet<String>()
 
@@ -420,6 +440,10 @@ class MainActivity : FragmentActivity() {
             Session.importPickerOpen = false
             clearPendingBackupPassword()
             clearPendingImportBytes()
+            // v1.5.7: 뒤로 가기로 앱을 닫으면 목록의 보던 자리도 초기화한다 (다음에 열 때는 맨 위·전체 목록)
+            Session.listScrollY = 0
+            Session.listActiveGroupId = null
+            Session.listActiveTag = null
         }
         super.onDestroy()
     }
@@ -428,6 +452,16 @@ class MainActivity : FragmentActivity() {
         super.onResume()
         // v1.4.2: 화면에 돌아올 때마다 현재 화면 기준으로 스크린샷 허용/차단을 바로 반영
         applyCapturePolicy()
+        // v1.5.7: 다른 앱에 다녀온 뒤에만 해제 시간(10분)이 지났는지 검사한다.
+        // 사진 선택·파일 선택·설치기처럼 앱이 직접 연 외부 화면에서 돌아온 경우는 건드리지 않는다.
+        if (resumedFromBackground) {
+            resumedFromBackground = false
+            val skip = skipLockCheckOnNextResume
+            skipLockCheckOnNextResume = false
+            if (!skip) enforceBackgroundLockOnReturn()
+        }
+        // v1.5.7: 다시 보일 때 빠른 확인 남은 시간·알약 표시를 지금 시각 기준으로 맞춘다
+        if (Session.unlocked && currentScreen == SCREEN_LIST) refreshList()
         // 앱 전체 잠금이 꺼져 있어도, 잠긴 메모를 열려다 앱을 떠난 경우 목록으로 돌려보낸다
         if (Session.pendingScreen == SCREEN_LIST && Session.unlocked && currentScreen != SCREEN_LIST) {
             Session.pendingScreen = null
@@ -452,11 +486,14 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         super.onStop()
+        resumedFromBackground = true
         if (Session.skipAutoLock > 0) {
             Session.skipAutoLock--
+            skipLockCheckOnNextResume = true
             return
         }
         // v1.4.0: 길게 눌러 선택 중이던 상태는 앱을 떠나면 정리한다
+        rememberListScroll()
         if (dragActive) finishCardDrag(cancelled = true)
         abortCardGestureSilently()
         if (selectionMode != null) {
@@ -464,23 +501,43 @@ class MainActivity : FragmentActivity() {
             if (currentScreen == SCREEN_LIST && Session.unlocked) refreshList()
         }
         dismissSnackbar()
-        // 화면을 떠나거나 화면이 꺼지면 빠른 확인(10분)은 즉시 해제한다
-        Session.quickUnlockedUntilMs = 0L
+        // v1.5.7: 다른 앱에 다녀와도 보던 메모를 그대로 둔다.
+        // (예전에는 여기서 10분 해제를 지우고, 앱 전체 잠금을 걸고, 잠긴 메모 편집을 닫아 버려서
+        //  다른 앱을 보고 돌아올 때마다 비밀번호를 다시 넣고 목록 맨 위에서 메모를 다시 찾아야 했다)
+        // 10분 해제 세션은 절대 시각(quickUnlockedUntilMs)이라 백그라운드에 있는 동안에도 그대로 흐르고,
+        // 돌아왔을 때(onResume) BackgroundResumePolicy 로 지났는지만 검사한다.
+    }
+
+    /**
+     * v1.5.7: 다른 앱에 다녀온 뒤 돌아왔을 때의 잠금 처리.
+     * - 10분 해제 세션이 아직 살아 있으면 아무것도 하지 않는다 (보던 메모 그대로).
+     * - 세션이 끝났으면: 앱 시작 시 전체 잠금이 켜져 있으면 잠그고, 아니면 잠긴/비밀 메모 편집만 닫는다.
+     */
+    private fun enforceBackgroundLockOnReturn() {
         if (!Session.unlocked) return
-        if (prefs.appLockEnabled) {
-            lockNow()
-            return
-        }
-        // 앱 전체 잠금이 꺼져 있어도 잠긴 메모의 편집/사진 화면은 남겨 두지 않는다
         val d = draft
-        if (d != null && isDraftLocked(d) && (currentScreen == SCREEN_EDITOR || currentScreen == SCREEN_VIEWER)) {
-            if (currentScreen == SCREEN_VIEWER) {
-                viewerToken++
-                recycleViewerBitmap()
-                viewerOnClose = null
+        val lockedMemoOpen = d != null && isDraftLocked(d) &&
+            (currentScreen == SCREEN_EDITOR || currentScreen == SCREEN_VIEWER)
+        val action = BackgroundResumePolicy.onReturnFromBackground(
+            appLockEnabled = prefs.appLockEnabled,
+            unlocked = Session.unlocked,
+            sessionUntilMs = Session.quickUnlockedUntilMs,
+            nowMs = System.currentTimeMillis(),
+            lockedMemoOpen = lockedMemoOpen
+        )
+        when (action) {
+            BackgroundResumePolicy.Action.LOCK_APP -> lockNow()
+            BackgroundResumePolicy.Action.CLOSE_LOCKED_MEMO -> {
+                if (currentScreen == SCREEN_VIEWER) {
+                    viewerToken++
+                    recycleViewerBitmap()
+                    viewerOnClose = null
+                }
+                if (d != null) discardDraft(d)
+                showList()
             }
-            discardDraft(d)
-            Session.pendingScreen = SCREEN_LIST
+            BackgroundResumePolicy.Action.NONE -> {
+            }
         }
     }
 
@@ -677,7 +734,10 @@ class MainActivity : FragmentActivity() {
         memoOrder = emptyList()
         currentVisibleMemos = emptyList()
         abortCardGestureSilently()
+        // v1.5.7: 잠그면 목록의 보던 자리(그룹·태그 필터·스크롤)도 처음으로 되돌린다
         activeGroupId = null
+        activeTag = null
+        Session.listScrollY = 0
         // v1.5.0: 잠그면 번역 캐시도 메모리에서 지운다
         main.removeCallbacks(translationRefreshRunnable)
         if (::translator.isInitialized) translator.clearCache()
@@ -778,6 +838,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun presentPinScreen(controller: PinKeypadController, modalCancel: (() -> Unit)? = null) {
+        rememberListScroll()
         dismissSnackbar()
         activePinController = controller
         modalPinActive = modalCancel != null
@@ -1094,6 +1155,7 @@ class MainActivity : FragmentActivity() {
     // ---------------------------------------------------------------- PIN setup / change (v1.2.0)
 
     private fun showPinSetup(step: Int, errorMessage: String?) {
+        rememberListScroll()
         currentScreen = SCREEN_SETUP
         if (step == 1) pinSetupFlow.reset()
         val prompt = getString(if (step == 1) R.string.setup_pin_desc1 else R.string.setup_pin_desc2)
@@ -1409,6 +1471,8 @@ class MainActivity : FragmentActivity() {
         col.addView(scroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
         listCardsHost = cardsHost
         listScroll = scroll
+        // v1.5.7: 다른 화면·다른 앱에 다녀와도 보던 스크롤 위치를 그대로 이어 본다
+        val restoreScrollY = Session.listScrollY
 
         root.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
 
@@ -1549,8 +1613,30 @@ class MainActivity : FragmentActivity() {
 
         screenHost.addView(root)
         refreshList()
-        // v1.4.5: 목록으로 돌아오면(저장 후 포함) 항상 맨 위에서 시작한다
-        scroll.post { scroll.scrollTo(0, 0) }
+        // v1.5.7: 보던 스크롤 위치로 복원한다 (잠그면 lockNow 가 0으로 되돌린다)
+        // 내용이 다 그려져 높이가 잡힌 뒤(레이아웃 후)에 옮겨야 scrollTo 가 맨 위로 잘라 버리지 않는다
+        if (restoreScrollY > 0) {
+            scroll.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+                override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int, ol: Int, ot: Int, or: Int, ob: Int) {
+                    if (listScroll !== scroll) {
+                        scroll.removeOnLayoutChangeListener(this)
+                        return
+                    }
+                    if (b - t <= 0) return
+                    scroll.removeOnLayoutChangeListener(this)
+                    scroll.scrollTo(0, restoreScrollY)
+                }
+            })
+        } else {
+            scroll.post { if (listScroll === scroll) scroll.scrollTo(0, 0) }
+        }
+    }
+
+    /** v1.5.7: 목록을 떠나기 전에 보던 스크롤 위치를 Session 에 기억한다 (다른 앱·화면에 다녀와도 그 자리 유지) */
+    private fun rememberListScroll() {
+        if (currentScreen == SCREEN_LIST) {
+            listScroll?.let { Session.listScrollY = it.scrollY }
+        }
     }
 
     private fun chip(text: String, active: Boolean, onClick: () -> Unit): TextView =
@@ -4417,6 +4503,7 @@ class MainActivity : FragmentActivity() {
 
     private fun showEditor() {
         val d = draft ?: run { showList(); return }
+        rememberListScroll()
         currentScreen = SCREEN_EDITOR
         clearModalPinState()
         screenHost.removeAllViews()
@@ -5344,7 +5431,8 @@ class MainActivity : FragmentActivity() {
                     activeGroupId = joinPlan.group.id
                     activeTag = null
                 }
-                listScroll?.scrollTo(0, 0)
+                // v1.5.7: 새 메모를 저장하면 목록은 맨 위에서 보여 준다 (보던 메모를 그냥 닫을 때는 그 자리 유지)
+                Session.listScrollY = 0
                 showToast(R.string.editor_saved)
                 showList()
             }
@@ -5544,6 +5632,7 @@ class MainActivity : FragmentActivity() {
 
     private fun showViewer(photos: List<ViewerPhoto>, index: Int, onClose: () -> Unit) {
         if (photos.isEmpty()) return
+        rememberListScroll()
         viewerPhotos = photos
         viewerIndex = index.coerceIn(0, photos.lastIndex)
         viewerOnClose = onClose
@@ -5697,6 +5786,7 @@ class MainActivity : FragmentActivity() {
 
     /** v1.3.0: 카테고리 그룹 관리 화면 (설정 → 카테고리 그룹 관리) */
     private fun showTagGroups() {
+        rememberListScroll()
         currentScreen = SCREEN_TAG_GROUPS
         clearModalPinState()
         screenHost.removeAllViews()
@@ -6032,6 +6122,7 @@ class MainActivity : FragmentActivity() {
         }
 
     private fun showSettings() {
+        rememberListScroll()
         currentScreen = SCREEN_SETTINGS
         listTranslationStatus = null
         settingsTranslationStatus = null

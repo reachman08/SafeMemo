@@ -1,13 +1,13 @@
-# 비밀메모 (SecretMemo) v1.5.6
+# 비밀메모 (SecretMemo) v1.5.7
 
 광고·분석·추적 없이 이 휴대폰 안에서만 AES-256-GCM으로 암호화해 저장하는 오프라인 비밀 메모장입니다.
 텍스트 메모 + 사진 첨부 + 사진 설명(캡션)을 지원하고, 메모마다 개별 비밀번호를 걸거나
 4자리 PIN 키패드·지문/얼굴 인식으로 잠금을 풉니다.
 
 - 앱 이름: **비밀메모** (한국어) · **SecretMemo** (English) · **秘密メモ** (日本語)
-- 패키지: `com.jihoon.safememo` · 버전: `1.5.6` (versionCode 19) · minSdk 33 · targetSdk 35
-- 다운로드: [`releases/SecretMemo-v1.5.6.apk`](releases/SecretMemo-v1.5.6.apk) (`72,951,981` bytes · SHA-256 `390b197066a5bc507b9c26f51573f88e325f970c60d90e1560445179b7dfe5dc`)
-- 직접 링크: https://github.com/reachman08/SafeMemo/raw/main/releases/SecretMemo-v1.5.6.apk
+- 패키지: `com.jihoon.safememo` · 버전: `1.5.7` (versionCode 20) · minSdk 33 · targetSdk 35
+- 다운로드: [`releases/SecretMemo-v1.5.7.apk`](releases/SecretMemo-v1.5.7.apk) (`72,951,981` bytes · SHA-256 `926dd6027387bbcc953807a117d43bcdfe2a8e93267e12a22f3615de5780339c`)
+- 직접 링크: https://github.com/reachman08/SafeMemo/raw/main/releases/SecretMemo-v1.5.7.apk
 - 업데이트 정보: [`releases/update.json`](releases/update.json)
 - 제목 아이콘 목록(GitHub에서 추가): [`releases/icons.json`](releases/icons.json)
 - 앱 아이콘: 노트 + 펜 + 자물쇠/열쇠 (`mipmap-anydpi-v26` 적응형 + `mipmap-*` PNG)
@@ -28,6 +28,13 @@
 > 암호화된 메모가 그대로 유지됩니다.
 
 ## 주요 기능
+
+- 🔄 **다른 앱을 보고 돌아와도 보던 메모 그대로** (v1.5.7) — 사용자 요청: "내가 보던 메모장은 다른 앱을 보고 와도 그대로 열여있기" · "다른 앱보고 돌아오면 매번 비밀번호 누르고 다시 메모 열어야하고 또 다른 앱 보고 오면 메모장 다시 닫혀있어서 맨 위쪽으로 올라가 있다"
+  - **원인**: `onStop()` 이 다른 앱으로 전환할 때마다 ① `Session.quickUnlockedUntilMs = 0L` 로 10분 해제(빠른 확인)를 지우고 ② `prefs.appLockEnabled` 면 무조건 `lockNow()` 하고 ③ 앱 전체 잠금이 꺼져 있어도 `isDraftLocked(draft)` 인 편집/사진 화면을 `discardDraft()`＋`Session.pendingScreen = SCREEN_LIST` 로 닫아 목록 맨 위 scrollTo(0,0) 로 돌려보내고 있었습니다.
+  - **수정**: `onStop()` 은 끌기·선택·스낵바 같은 임시 상태만 정리하고, 보던 메모와 10분 해제 세션은 그대로 둡니다. 10분 해제는 절대 시각(`quickUnlockedUntilMs`)이라 백그라운드에 있는 동안에도 그대로 흐르고, `onResume()` 에서 `BackgroundResumePolicy.onReturnFromBackground()` 로 **세션이 끝났는지만** 검사합니다 — 살아 있으면 아무것도 하지 않고, 끝났으면 앱 전체 잠금이면 `LOCK_APP`, 아니면 잠긴/비밀 메모 편집만 `CLOSE_LOCKED_MEMO` 입니다.
+  - **목록 보던 자리 유지**: 목록 스크롤 위치(`Session.listScrollY`)와 그룹·태그 필터(`Session.listActiveGroupId`/`listActiveTag`)를 기억해, 편집기·설정·다른 앱에 다녀와서 목록이 다시 만들어지거나 화면이 재생성되어도 맨 위가 아니라 보던 자리에서 이어 봅니다. 잠그면(`lockNow`) 맨 위·전체로 초기화, 새 메모 저장은 예전처럼 맨 위부터, 뒤로 가기로 앱을 닫으면(`onDestroy(isFinishing)`) 초기화합니다.
+  - **그대로 동작하는 것**: `🔒 지금 잠그기`(앱 잠금이면 `lockNow`, 아니면 즉시 빠른 확인 해제), 앱 시작 시 잠금, 사진 선택·백업 파일 선택·업데이트 설치기에서 돌아올 때는 `Session.skipAutoLock` 로 잠금 검사를 건너뜀, FLAG_SECURE 정책·빈 백업 보호·SMEMOAR6·`TagGroup.memoIds`·순서 잠금·4개 언어 문자열 모두 변경 없음.
+  - core `BackgroundResumePolicy`(순수 정책: 10분 세션 유효 → `NONE` · 만료+앱 잠금 → `LOCK_APP` · 만료+잠긴 메모 → `CLOSE_LOCKED_MEMO` · 일반 메모 → `NONE`) + `BackgroundResumePolicyTest` 8개 (총 431개 통과)
 
 - 🗂️ **그룹이 섞이는 버그 수정 · 그룹에서 빼기 · 순서 잠금** (v1.5.6) — 사용자 신고: "그룹 묶기를 했는데 왜 합쳐진거지? 예전에 그룹 묶기 한 목록하고 수정해" · 추가 요청: "이동 수단인 점6닷에 잠금 장치가 있으면 좋겠다 가끔 스크롤 할 때 멋대로 이동이 된다" · "이번에 다시 만들 때도 내가 메모 위치 정해 놓은 상태 그대로 업데이트 되게"
   - **원인**: `TagGroup(id, name, tags)` 이 태그 이름만 저장하고 `matches()` 가 태그 OR 일치로 판단해서, 메모 묶기(`planForMemos`)가 고른 메모의 공통 태그를 그룹 태그로 복사하자 같은 태그를 가진 이전 `ID & PW` 그룹 메모들이 `📁 아버지` 안에 끌려 들어왔습니다 (`addMemosToGroup` 의 대표 태그 부착도 같은 문제).
